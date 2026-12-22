@@ -27,7 +27,7 @@ h2{font-size:24px;margin:8px 0 4px;letter-spacing:-.03em}h3{font-size:16px;margi
 </style>
 </head>
 <body>
-<div class="app">
+<div class="app" id="appRoot" inert>
 <header>
  <div class="brand"><div class="mark">UFC</div><div><h1>UFC UNIVERSE</h1><small>EA SPORTS UFC 6 · EVENT MANAGER</small></div></div>
  <div class="top-actions"><button class="btn ghost small" id="exportBtn">Export</button><button class="btn ghost small" id="importBtn">Import</button><input id="importFile" type="file" accept="application/json" hidden></div>
@@ -35,116 +35,12 @@ h2{font-size:24px;margin:8px 0 4px;letter-spacing:-.03em}h3{font-size:16px;margi
 <nav class="tabs" id="tabs">
  <button class="tab active" data-page="overview">Overview</button><button class="tab" data-page="events">Events</button><button class="tab" data-page="fighters">Fighters</button><button class="tab" data-page="schedule">Schedule</button><button class="tab" data-page="titles">Champions</button>
 </nav>
+<div id="storageNotice" class="panel" role="status" hidden></div>
 <main id="main"></main>
 <div class="bottom-note">YOUR UNIVERSE. YOUR MATCHMAKING. DATA SAVED ON THIS DEVICE.</div>
 </div>
 <div class="modal-back" id="modalBack"><div class="modal"><div class="modal-head"><h3 id="modalTitle">Add</h3><button class="btn small ghost" id="closeModal">✕</button></div><div id="modalBody"></div></div></div>
-<script>
-const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const today=()=>new Date().toISOString().slice(0,10);
-const plusDays=(date,n)=>{let d=new Date(date+'T12:00:00');d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)};
-const uid=()=>Math.random().toString(36).slice(2,10);
-const seed={
- fighters:[
-  {id:'f-gaethje',name:'Justin Gaethje',division:'Lightweight',record:'',rank:'Champion',recovery:90,lastFight:'',notes:''},
-  {id:'f-tsarukyan',name:'Arman Tsarukyan',division:'Lightweight',record:'',rank:'#2',recovery:90,lastFight:'',notes:''},
-  {id:'f-yan',name:'Petr Yan',division:'Bantamweight',record:'',rank:'',recovery:90,lastFight:'',notes:''},
-  {id:'f-omalley',name:'Sean O’Malley',division:'Bantamweight',record:'',rank:'',recovery:90,lastFight:'',notes:''},
-  {id:'f-merab',name:'Merab Dvalishvili',division:'Bantamweight',record:'',rank:'',recovery:90,lastFight:'',notes:''},
-  {id:'f-yadong',name:'Song Yadong',division:'Bantamweight',record:'',rank:'',recovery:90,lastFight:'',notes:''},
-  {id:'f-kape',name:'Manel Kape',division:'Flyweight',record:'',rank:'',recovery:90,lastFight:'',notes:''},
-  {id:'f-moreno',name:'Brandon Moreno',division:'Flyweight',record:'',rank:'',recovery:90,lastFight:'',notes:''}
- ],
- events:[
-  {id:'e336',number:'UFC 336',name:'UFC 336',location:'',date:'',status:'Booked',notes:'Previously booked in your EA UFC 6 universe.',fights:[]},
-  {id:'e337',number:'UFC 337',name:'UFC 337',location:'',date:'',status:'Booked',notes:'Previously booked in your EA UFC 6 universe.',fights:[]},
-  {id:'e338',number:'UFC 338',name:'UFC 338: Anaheim',location:'Anaheim, California',date:'',status:'Booked',notes:'Custom event plan.',fights:[
-   {id:'b1',a:'Justin Gaethje',b:'Arman Tsarukyan',division:'Lightweight',rounds:5,title:true,result:''},
-   {id:'b2',a:'Petr Yan',b:'Sean O’Malley',division:'Bantamweight',rounds:5,title:true,result:''},
-   {id:'b3',a:'Merab Dvalishvili',b:'Song Yadong',division:'Bantamweight',rounds:5,title:false,result:''},
-   {id:'b4',a:'Manel Kape',b:'Brandon Moreno',division:'Flyweight',rounds:3,title:false,result:''}
-  ]}
- ],
- champions:[]
-};
-let db;
-try{db=JSON.parse(localStorage.getItem('ufcUniverseV1'))||structuredClone(seed)}catch(e){db=structuredClone(seed)}
-let page='overview';
-function save(){localStorage.setItem('ufcUniverseV1',JSON.stringify(db))}
-function allFights(){return db.events.flatMap(e=>e.fights.map(f=>({...f,event:e.name,eventDate:e.date,eventId:e.id})))}
-function getFighter(name){return db.fighters.find(f=>f.name.toLowerCase()===String(name).toLowerCase())}
-function availability(f){if(!f.lastFight)return {status:'No fight logged',date:'—'};let date=plusDays(f.lastFight,Number(f.recovery||90));return {status:date<=today()?'Available':'Recovering',date}}
-function ensureFighter(name,division){if(!name)return;let f=getFighter(name);if(!f){db.fighters.push({id:uid(),name,division:division||'Unassigned',record:'',rank:'',recovery:90,lastFight:'',notes:''})}}
-function nav(p){page=p;document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.page===p));render()}
-$('#tabs').addEventListener('click',e=>{let b=e.target.closest('[data-page]');if(b)nav(b.dataset.page)});
-function stat(label,val,sub=''){return `<div class="stat"><span>${label}</span><strong>${val}</strong>${sub?`<em>${sub}</em>`:''}</div>`}
-function eventCard(e){return `<article class="event-card"><div class="eyebrow">${esc(e.number||'UFC EVENT')} · ${e.fights.length} BOUTS</div><h3>${esc(e.name)}</h3><div class="meta">${esc(e.location||'Location TBD')} · ${e.date?new Date(e.date+'T12:00:00').toLocaleDateString():'Date TBD'}</div><p><span class="pill ${e.status.toLowerCase()}">${esc(e.status)}</span></p><div class="toolbar"><button class="btn small" onclick="viewEvent('${e.id}')">Manage card</button><button class="btn small ghost" onclick="editEvent('${e.id}')">Edit event</button></div></article>`}
-function render(){
- let m=$('#main');
- if(page==='overview'){
-  let upcoming=db.events.filter(e=>e.status!=='Completed').length, booked=allFights().length, champs=db.champions.length;
-  m.innerHTML=`<h2>Command Center</h2><p class="sub">Your custom UFC universe, all in one place.</p><div class="grid">${stat('Events',db.events.length)}${stat('Fighters',db.fighters.length)}${stat('Booked bouts',booked)}${stat('Champions tracked',champs)}</div>
-  <div class="section-head"><h3>Upcoming events</h3><button class="btn small primary" onclick="newEvent()">＋ New event</button></div><div class="cards">${db.events.filter(e=>e.status!=='Completed').sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')).slice(0,4).map(eventCard).join('')||'<div class="empty">No upcoming events yet.</div>'}</div>
-  <div class="section-head"><h3>Fighter availability snapshot</h3><button class="btn small" onclick="nav('schedule')">Open schedule →</button></div>${availabilityTable(db.fighters.slice(0,5))}
-  <div class="panel"><h3>Quick actions</h3><div class="toolbar"><button class="btn primary" onclick="newEvent()">＋ Create event</button><button class="btn" onclick="newFighter()">＋ Add fighter</button><button class="btn" onclick="newBoutPrompt()">＋ Add a bout</button></div></div>`;
- }else if(page==='events'){
-  m.innerHTML=`<div class="section-head"><div><h2>Events</h2><p class="sub">Build cards, schedule dates and record results.</p></div><button class="btn primary" onclick="newEvent()">＋ New event</button></div><div class="cards">${db.events.map(eventCard).join('')||'<div class="empty">No events created yet.</div>'}</div>`;
- }else if(page==='fighters'){
-  m.innerHTML=`<div class="section-head"><div><h2>Fighter roster</h2><p class="sub">Your database of active fighters and contenders.</p></div><button class="btn primary" onclick="newFighter()">＋ Add fighter</button></div><div class="toolbar"><input class="search" id="fighterSearch" placeholder="Search fighters…"><select class="search" id="divisionFilter"><option value="">All divisions</option>${[...new Set(db.fighters.map(f=>f.division))].sort().map(d=>`<option>${esc(d)}</option>`).join('')}</select></div><div class="table-wrap" style="margin-top:12px"><table class="data-table"><thead><tr><th>Fighter</th><th>Division</th><th>Rank / status</th><th>Availability</th><th></th></tr></thead><tbody id="fighterRows">${fighterRows(db.fighters)}</tbody></table></div>`;
-  $('#fighterSearch').addEventListener('input',filterFighters);$('#divisionFilter').addEventListener('change',filterFighters);
- }else if(page==='schedule'){
-  m.innerHTML=`<h2>Fighter schedule</h2><p class="sub">See booked appearances and calculate recovery windows between fights.</p><div class="panel"><div class="section-head" style="margin-top:0"><h3>Availability tracker</h3><span class="pill">Based on last fight + recovery days</span></div>${availabilityTable(db.fighters)}</div><div class="section-head"><h3>Event calendar</h3><div class="toolbar"><button class="btn small" onclick="changeMonth(-1)">←</button><span id="monthLabel" class="pill"></span><button class="btn small" onclick="changeMonth(1)">→</button></div></div><div class="panel"><div class="calendar" id="calendar"></div></div><div class="section-head"><h3>Upcoming fighter bookings</h3></div>${bookingsTable()}`;
-  drawCalendar();
- }else if(page==='titles'){
-  m.innerHTML=`<div class="section-head"><div><h2>Championships</h2><p class="sub">Keep your title picture and champions up to date.</p></div><button class="btn primary" onclick="newChampion()">＋ Set champion</button></div>${db.champions.length?`<div class="cards">${db.champions.map(c=>`<div class="event-card"><div class="eyebrow">${esc(c.division)} · CHAMPION</div><h3>${esc(c.name)}</h3><div class="meta">${esc(c.defenses||0)} title defenses</div><p><button class="btn small" onclick="deleteChampion('${c.id}')">Remove</button></p></div>`).join('')}</div>`:'<div class="empty"><strong>No champions entered yet</strong>Add your current champions to start tracking title reigns.</div>'}`;
- }
-}
-function fighterRows(arr){return arr.map(f=>{let a=availability(f);return `<tr><td><b>${esc(f.name)}</b><div class="meta">${esc(f.record||'Record not entered')}</div></td><td>${esc(f.division)}</td><td>${esc(f.rank||'Unranked')}</td><td><span class="pill ${a.status==='Available'?'booked':a.status==='Recovering'?'draft':''}">${a.status}</span><div class="meta">${a.date==='—'?'No last fight':a.status==='Available'?'Since '+a.date:'Available '+a.date}</div></td><td><button class="btn small" onclick="editFighter('${f.id}')">Edit</button></td></tr>`}).join('')}
-function filterFighters(){let q=$('#fighterSearch').value.toLowerCase(),d=$('#divisionFilter').value;$('#fighterRows').innerHTML=fighterRows(db.fighters.filter(f=>f.name.toLowerCase().includes(q)&&(!d||f.division===d)))}
-function availabilityTable(arr){return `<div class="table-wrap"><table class="data-table"><thead><tr><th>Fighter</th><th>Division</th><th>Last fight</th><th>Recovery</th><th>Available from</th><th>Status</th></tr></thead><tbody>${arr.map(f=>{let a=availability(f);return `<tr><td><b>${esc(f.name)}</b></td><td>${esc(f.division)}</td><td>${f.lastFight||'—'}</td><td>${f.recovery||90} days</td><td>${a.date}</td><td><span class="pill ${a.status==='Available'?'booked':a.status==='Recovering'?'draft':''}">${a.status}</span></td></tr>`}).join('')||'<tr><td colspan="6">No fighters added.</td></tr>'}</tbody></table></div>`}
-function bookingsTable(){let rows=allFights().filter(f=>f.eventDate&&f.eventDate>=today());return rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Event</th><th>Matchup</th><th>Division</th></tr></thead><tbody>${rows.sort((a,b)=>a.eventDate.localeCompare(b.eventDate)).map(f=>`<tr><td>${f.eventDate}</td><td>${esc(f.event)}</td><td>${esc(f.a)} vs ${esc(f.b)}</td><td>${esc(f.division)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No dated fighter bookings yet. Add event dates to populate this list.</div>'}
-let calMonth=new Date();function changeMonth(n){calMonth.setMonth(calMonth.getMonth()+n);drawCalendar()}
-function drawCalendar(){let y=calMonth.getFullYear(),mo=calMonth.getMonth(),first=new Date(y,mo,1),days=new Date(y,mo+1,0).getDate(),start=first.getDay();$('#monthLabel').textContent=first.toLocaleDateString(undefined,{month:'long',year:'numeric'});let cells=[];for(let i=0;i<start;i++)cells.push('<div class="day muted"></div>');for(let d=1;d<=days;d++){let ds=`${y}-${String(mo+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`,events=db.events.filter(e=>e.date===ds);cells.push(`<div class="day ${ds===today()?'today':''}"><span class="num">${d}</span>${events.map(e=>`<span class="event-dot">${esc(e.number||e.name)}</span>`).join('')}</div>`)}$('#calendar').innerHTML=['S','M','T','W','T','F','S'].map(x=>`<div class="day" style="min-height:auto;text-align:center;color:#93a2b2;font-weight:800">${x}</div>`).join('')+cells.join('')}
-function openModal(title,body){$('#modalTitle').textContent=title;$('#modalBody').innerHTML=body;$('#modalBack').classList.add('show')}
-function closeModal(){$('#modalBack').classList.remove('show')}$('#closeModal').onclick=closeModal;$('#modalBack').addEventListener('click',e=>{if(e.target.id==='modalBack')closeModal()});
-function field(label,id,value='',type='text',extra=''){return `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(value)}" ${extra}></div>`}
-function newEvent(){openModal('Create event',`<div class="form-grid">${field('Event number','evNum','UFC '+(338+db.events.length-3))}${field('Event name','evName','UFC Fight Night')}${field('Location','evLoc')}${field('Date','evDate','','date')}<div class="field"><label>Status</label><select id="evStatus"><option>Draft</option><option selected>Booked</option><option>Completed</option></select></div><div class="field full"><label>Notes</label><input id="evNotes" placeholder="Venue, theme, booking notes…"></div></div><div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveEvent()">Create event</button></div>`)}
-function saveEvent(id){let e=id?db.events.find(x=>x.id===id):{id:uid(),fights:[]};Object.assign(e,{number:$('#evNum').value,name:$('#evName').value||$('#evNum').value,location:$('#evLoc').value,date:$('#evDate').value,status:$('#evStatus').value,notes:$('#evNotes').value});if(!id)db.events.push(e);save();closeModal();render()}
-function editEvent(id){let e=db.events.find(x=>x.id===id);openModal('Edit event',`<div class="form-grid">${field('Event number','evNum',e.number)}${field('Event name','evName',e.name)}${field('Location','evLoc',e.location)}${field('Date','evDate',e.date,'date')}<div class="field"><label>Status</label><select id="evStatus">${['Draft','Booked','Completed'].map(s=>`<option ${e.status===s?'selected':''}>${s}</option>`).join('')}</select></div><div class="field full"><label>Notes</label><input id="evNotes" value="${esc(e.notes)}"></div></div><div class="modal-actions"><button class="btn danger" onclick="deleteEvent('${id}')">Delete</button><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveEvent('${id}')">Save changes</button></div>`)}
-function deleteEvent(id){if(confirm('Delete this event and its card?')){db.events=db.events.filter(e=>e.id!==id);save();closeModal();render()}}
-function viewEvent(id){let e=db.events.find(x=>x.id===id);let fights=e.fights.map(f=>`<div><div class="fight-card"><div class="fighter">${esc(f.a)}<small>${esc(f.division)}</small></div><div class="vs">VS${f.title?' · TITLE':''}</div><div class="fighter">${esc(f.b)}<small>${f.rounds} rounds</small></div></div><div class="toolbar" style="justify-content:center;margin:5px 0 10px"><span class="meta">${f.result?`Result: ${esc(f.result.winner)} · ${esc(f.result.method)} R${esc(f.result.round)}`:'Result not entered'}</span><button class="btn small" onclick="recordFight('${id}','${f.id}')">${f.result?'Edit result':'Record result'}</button></div></div>`).join('');openModal(e.name,`<div class="meta">${esc(e.location||'Location TBD')} · ${e.date||'Date TBD'} · ${e.status}</div><div class="section-head"><h3>Fight card (${e.fights.length})</h3><button class="btn small primary" onclick="newBout('${id}')">＋ Add bout</button></div><div class="fight-list">${fights||'<div class="empty">No bouts booked yet.</div>'}</div><div class="modal-actions"><button class="btn" onclick="closeModal()">Close</button><button class="btn" onclick="editEvent('${id}')">Edit event</button></div>`)}
-function newBoutPrompt(){if(!db.events.length){alert('Create an event first.');return}newBout(db.events[0].id)}
-function newBout(eventId){let e=db.events.find(x=>x.id===eventId);openModal('Book a fight',`<div class="form-grid">${field('Fighter A','boutA')}${field('Fighter B','boutB')}${field('Division','boutDiv','Lightweight')}<div class="field"><label>Rounds</label><select id="boutRounds"><option>3</option><option selected>5</option></select></div><div class="field"><label>Title fight?</label><select id="boutTitle"><option value="no">No</option><option value="yes">Yes</option></select></div></div><p class="hint">Fighters not in your roster will be added automatically.</p><div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveBout('${eventId}')">Book bout</button></div>`)}
-function saveBout(id){let a=$('#boutA').value.trim(),b=$('#boutB').value.trim();if(!a||!b||a.toLowerCase()===b.toLowerCase()){alert('Enter two different fighter names.');return}let div=$('#boutDiv').value;ensureFighter(a,div);ensureFighter(b,div);db.events.find(e=>e.id===id).fights.push({id:uid(),a,b,division:div,rounds:Number($('#boutRounds').value),title:$('#boutTitle').value==='yes',result:''});save();closeModal();viewEvent(id)}
-
-function recordFight(eventId,fightId){
- let e=db.events.find(x=>x.id===eventId),f=e.fights.find(x=>x.id===fightId),r=f.result||{};
- openModal('Record fight result',`<div class="form-grid">
- <div class="field full"><label>Winner</label><select id="rw"><option value="">Select winner</option><option ${r.winner===f.a?'selected':''}>${esc(f.a)}</option><option ${r.winner===f.b?'selected':''}>${esc(f.b)}</option><option ${r.winner==='Draw'?'selected':''}>Draw</option><option ${r.winner==='No contest'?'selected':''}>No contest</option></select></div>
- <div class="field"><label>Method</label><select id="rm">${['KO/TKO','Submission','Decision - Unanimous','Decision - Split','Decision - Majority','Draw','No contest'].map(x=>`<option ${r.method===x?'selected':''}>${x}</option>`).join('')}</select></div>
- <div class="field"><label>Round</label><select id="rr">${[1,2,3,4,5].map(x=>`<option ${Number(r.round||3)===x?'selected':''}>${x}</option>`).join('')}</select></div>
- <div class="field full"><label>Result date</label><input id="rd" type="date" value="${e.date||r.date||today()}"></div>
- </div><div class="hint">Saving a result updates both fighters' last-fight dates and their recovery countdowns.</div>
- <div class="modal-actions"><button class="btn" onclick="viewEvent('${eventId}')">Cancel</button><button class="btn primary" onclick="saveFightResult('${eventId}','${fightId}')">Save result</button></div>`);
-}
-function saveFightResult(eventId,fightId){
- let e=db.events.find(x=>x.id===eventId),f=e.fights.find(x=>x.id===fightId),winner=$('#rw').value;
- if(!winner)return alert('Select a winner or draw/no contest.');
- let date=$('#rd').value||today();f.result={winner,method:$('#rm').value,round:Number($('#rr').value),date};
- [f.a,f.b].forEach(name=>{let fighter=getFighter(name);if(fighter)fighter.lastFight=date});
- save();viewEvent(eventId);
-}
-
-function newFighter(){openModal('Add fighter',`<div class="form-grid">${field('Fighter name','fn')}${field('Division','fd','Lightweight')}${field('Record','fr')}${field('Rank / status','fk','Unranked')}${field('Last fight date','fl','','date')}${field('Recovery days','fre','90','number')}</div><div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveFighter()">Add fighter</button></div>`)}
-function saveFighter(id){let f=id?db.fighters.find(x=>x.id===id):{id:uid()};let name=$('#fn').value.trim();if(!name){alert('Enter a fighter name.');return}Object.assign(f,{name,division:$('#fd').value||'Unassigned',record:$('#fr').value,rank:$('#fk').value,lastFight:$('#fl').value,recovery:Number($('#fre').value)||90});if(!id)db.fighters.push(f);save();closeModal();render()}
-function editFighter(id){let f=db.fighters.find(x=>x.id===id);openModal('Edit fighter',`<div class="form-grid">${field('Fighter name','fn',f.name)}${field('Division','fd',f.division)}${field('Record','fr',f.record)}${field('Rank / status','fk',f.rank)}${field('Last fight date','fl',f.lastFight,'date')}${field('Recovery days','fre',f.recovery,'number')}<div class="field full"><label>Notes</label><input id="fnotes" value="${esc(f.notes||'')}"></div></div><div class="hint">Availability is calculated from last fight date plus recovery days.</div><div class="modal-actions"><button class="btn danger" onclick="deleteFighter('${id}')">Delete</button><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveFighter('${id}')">Save fighter</button></div>`);let old=saveFighter;window.saveFighter=function(fid){old(fid);if(fid){f.notes=$('#fnotes')?.value||f.notes;save();render()}window.saveFighter=old}}
-function deleteFighter(id){if(confirm('Remove this fighter from your roster?')){db.fighters=db.fighters.filter(f=>f.id!==id);save();closeModal();render()}}
-function newChampion(){openModal('Set champion',`<div class="form-grid">${field('Champion name','cn')}${field('Division','cd','Lightweight')}${field('Title defenses','cdef','0','number')}</div><div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveChampion()">Save champion</button></div>`)}
-function saveChampion(){let name=$('#cn').value.trim();if(!name)return alert('Enter a champion name.');db.champions.push({id:uid(),name,division:$('#cd').value,defenses:Number($('#cdef').value)||0});save();closeModal();render()}
-function deleteChampion(id){db.champions=db.champions.filter(c=>c.id!==id);save();render()}
-$('#exportBtn').onclick=()=>{let blob=new Blob([JSON.stringify(db,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='ufc-universe-backup.json';a.click();URL.revokeObjectURL(a.href)};
-$('#importBtn').onclick=()=>$('#importFile').click();$('#importFile').onchange=async e=>{try{let x=JSON.parse(await e.target.files[0].text());if(!x.events||!x.fighters)throw Error();db=x;save();render();alert('Backup imported.')}catch(err){alert('That file is not a valid UFC Universe backup.')}e.target.value=''};
-render();
-if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(()=>{});
-</script>
+<script src="./universe-data.js"></script>
+<script src="./universe-storage.js"></script>
+<script src="./app.js"></script>
 </body></html>
