@@ -23,6 +23,12 @@ h2{font-size:24px;margin:8px 0 4px;letter-spacing:-.03em}h3{font-size:16px;margi
 .calendar{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}.day{min-height:82px;background:#111923;border:1px solid var(--line);border-radius:9px;padding:7px;font-size:11px}.day.muted{opacity:.35}.day.today{border-color:var(--gold)}.day .num{color:var(--muted)}.day .event-dot{display:block;margin-top:5px;background:#58222b;color:#ffb3ba;border-radius:5px;padding:3px;font-size:9px;overflow:hidden}
 .modal-back{position:fixed;inset:0;background:#000b;display:none;align-items:flex-end;justify-content:center;z-index:10;padding:12px}.modal-back.show{display:flex}.modal{background:#131c26;border:1px solid var(--line);border-radius:20px 20px 14px 14px;width:min(650px,100%);max-height:88vh;overflow:auto;padding:18px}.modal-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}.modal-head h3{margin:0;font-size:19px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px}.field{display:grid;gap:5px}.field.full{grid-column:1/-1}.field label{font-size:11px;color:var(--muted);font-weight:750;text-transform:uppercase;letter-spacing:.07em}.field input,.field select,.field textarea{width:100%;background:#0c131b;border:1px solid var(--line);border-radius:9px;color:var(--text);padding:11px;outline:none}.field input:focus,.field select:focus{border-color:var(--blue)}.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:17px}.hint{font-size:11px;color:var(--muted);margin-top:5px}.toolbar{display:flex;gap:8px;flex-wrap:wrap}.search{background:#101821;border:1px solid var(--line);border-radius:10px;color:white;padding:9px 12px;min-width:180px}
 .bottom-note{text-align:center;color:#667686;font-size:10px;margin:28px 0 5px}
+.ranking-champion{padding:16px;border:1px solid #806329;border-radius:14px;background:linear-gradient(145deg,#29251a,#171c22)}
+.ranking-row{display:grid;grid-template-columns:52px minmax(110px,1fr) auto;align-items:center;gap:10px;padding:11px 12px;border-bottom:1px solid var(--line)}
+.ranking-row:last-child{border-bottom:0}.rank-number{color:var(--gold);font-weight:800}.rank-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.rank-actions button:disabled{opacity:.4;cursor:default}.ranking-list{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
+.rank-select{background:#101821;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+@media(max-width:550px){.ranking-row{grid-template-columns:38px 1fr}.rank-actions{grid-column:2;justify-content:flex-start}}
 @media(max-width:700px){.grid{grid-template-columns:repeat(2,1fr)}.cards{grid-template-columns:1fr}.app{padding:12px 12px 85px}.brand h1{font-size:14px}.top-actions .btn{padding:8px}.fight-card{gap:5px}.form-grid{grid-template-columns:1fr}.field.full{grid-column:auto}.day{min-height:68px;padding:4px}.day .event-dot{font-size:8px}.stat strong{font-size:24px}}
 </style>
 </head>
@@ -33,7 +39,7 @@ h2{font-size:24px;margin:8px 0 4px;letter-spacing:-.03em}h3{font-size:16px;margi
  <div class="top-actions"><button class="btn ghost small" id="exportBtn">Export</button><button class="btn ghost small" id="importBtn">Import</button><input id="importFile" type="file" accept="application/json" hidden></div>
 </header>
 <nav class="tabs" id="tabs">
- <button class="tab active" data-page="overview">Overview</button><button class="tab" data-page="events">Events</button><button class="tab" data-page="fighters">Fighters</button><button class="tab" data-page="schedule">Schedule</button><button class="tab" data-page="titles">Champions</button>
+ <button class="tab active" data-page="overview">Overview</button><button class="tab" data-page="events">Events</button><button class="tab" data-page="fighters">Fighters</button><button class="tab" data-page="rankings">Rankings</button><button class="tab" data-page="schedule">Schedule</button><button class="tab" data-page="titles">Champions</button>
 </nav>
 <div id="storageNotice" class="panel" role="status" hidden></div>
 <main id="main"></main>

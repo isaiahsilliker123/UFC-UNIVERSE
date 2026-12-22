@@ -26,7 +26,7 @@ const seed={
 };
 const store=UniverseStorage.create(localStorage,navigator.locks);
 let db, storageBlocked=false, saving=false;
-let page='overview';
+let page='overview', rankingDivision='Flyweight';
 function busy(on){
  saving=on;$('#appRoot').inert=on;$('#modalBack').inert=on;
 }
@@ -84,7 +84,7 @@ function eventCard(e){return `<article class="event-card"><div class="eyebrow">$
 function render(){
  let m=$('#main');
  if(page==='overview'){
- let booked=allFights().length, champs=db.champions.length;
+ let booked=allFights().length, champs=UniverseData.divisions.filter(d=>db.rankings[d].championId).length;
   m.innerHTML=`<h2>Command Center</h2><p class="sub">Your custom UFC universe, all in one place.</p><div class="grid">${stat('Events',db.events.length)}${stat('Fighters',db.fighters.length)}${stat('Booked bouts',booked)}${stat('Champions tracked',champs)}</div>
   <div class="section-head"><h3>Upcoming events</h3><button class="btn small primary" onclick="newEvent()">＋ New event</button></div><div class="cards">${db.events.filter(e=>e.status!=='Completed').sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')).slice(0,4).map(eventCard).join('')||'<div class="empty">No upcoming events yet.</div>'}</div>
   <div class="section-head"><h3>Recent roster</h3><button class="btn small" onclick="nav('fighters')">Open roster →</button></div>${rosterTable(db.fighters.filter(f=>f.active!==false).slice(0,5))}
@@ -96,8 +96,10 @@ function render(){
  }else if(page==='schedule'){
   m.innerHTML=`<h2>Event schedule</h2><p class="sub">See booked appearances and event dates.</p><div class="section-head"><h3>Event calendar</h3><div class="toolbar"><button class="btn small" onclick="changeMonth(-1)">←</button><span id="monthLabel" class="pill"></span><button class="btn small" onclick="changeMonth(1)">→</button></div></div><div class="panel"><div class="calendar" id="calendar"></div></div><div class="section-head"><h3>Upcoming fighter bookings</h3></div>${bookingsTable()}`;
   drawCalendar();
+ }else if(page==='rankings'){
+  renderRankings();
  }else if(page==='titles'){
-  m.innerHTML=`<div class="section-head"><div><h2>Championships</h2><p class="sub">Keep your title picture and champions up to date.</p></div><button class="btn primary" onclick="newChampion()">＋ Set champion</button></div>${db.champions.length?`<div class="cards">${db.champions.map(c=>`<div class="event-card"><div class="eyebrow">${esc(c.division)} · CHAMPION</div><h3>${esc(fighterName(c.fighterId,c.name))}</h3><div class="meta">${esc(c.defenses||0)} title defenses</div><p><button class="btn small" onclick="deleteChampion('${c.id}')">Remove</button></p></div>`).join('')}</div>`:'<div class="empty"><strong>No champions entered yet</strong>Add your current champions to start tracking title reigns.</div>'}`;
+  renderChampionships();
  }
  if(page==='overview'&&db.migrationNotes?.length){
   m.innerHTML=reviewPanel()+m.innerHTML;
@@ -182,11 +184,16 @@ async function saveFighter(id){
  if(UniverseData.findByName(db,name).some(f=>f.id!==id))return alert('A fighter with this name already exists, including inactive fighters.');
  const f=id?db.fighters.find(x=>x.id===id):UniverseData.addFighter(db,name,$('#fd').value);
  if(!f)return;
- Object.assign(f,{name,division:$('#fd').value.trim()||'Unassigned',record:$('#fr').value,lastFight:$('#fl').value,notes:$('#fnotes').value});
+ const division=$('#fd').value.trim()||'Unassigned';
+ if(id && UniverseData.rankingReferences(db,id).some(d=>UniverseData.key(d)!==UniverseData.key(division)))
+  return alert('Remove this fighter from their rankings before changing their roster division.');
+ Object.assign(f,{name,division,record:$('#fr').value,lastFight:$('#fl').value,notes:$('#fnotes').value});
  if(!await save())return;closeModal();render();
 }
 async function toggleFighter(id){
  const f=db.fighters.find(x=>x.id===id);if(!f||f.mergedIntoId)return;
+ if(f.active!==false && UniverseData.rankingReferences(db,id).length)
+  return alert('Remove this fighter from the rankings or champion position before removing them from the roster.');
  if(f.active!==false&&!confirm('Remove this fighter from the active roster? Historical fights will be kept.'))return;
  f.active=f.active===false;if(!await save())return;closeModal();render();
 }
@@ -254,26 +261,116 @@ async function saveFightResult(eventId,fightId){
  }
  if(!await save())return;render();viewEvent(eventId);
 }
-function newChampion(){
- openModal('Set champion','<div class="form-grid"><div class="field"><label>Fighter</label><select id="cn">'+
- db.fighters.filter(f=>f.active!==false).map(f=>'<option value="'+esc(f.id)+'">'+esc(f.name)+'</option>').join('')+'</select></div>'+
- '<div class="field"><label>Division</label><select id="cd">'+UniverseData.divisions.map(d=>'<option>'+d+'</option>').join('')+'</select></div>'+
- field('Title defenses','cdef','0','number','min="0"')+'</div><div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button>'+
- '<button class="btn primary" onclick="saveChampion()">Save champion</button></div>');
+function changeRankingDivision(division){
+ if(!UniverseData.divisions.includes(division))return;
+ rankingDivision=division;renderRankings();
 }
-async function saveChampion(){
- const f=db.fighters.find(x=>x.id===$('#cn').value),d=$('#cd').value;if(!f)return alert('Add a fighter first.');
- if(db.champions.some(c=>c.division===d))return alert('Remove the existing champion for this division first.');
- db.champions.push({id:UniverseData.id(),fighterId:f.id,name:f.name,division:d,defenses:Math.max(0,Number($('#cdef').value)||0)});
- db.rankings[d].championId=f.id;
- db.rankings[d].contenders=db.rankings[d].contenders.map(id=>id===f.id?null:id);
- if(!await save())return;closeModal();render();
+function divisionOptions(selected){
+ return UniverseData.divisions.map(d=>'<option '+(d===selected?'selected':'')+'>'+esc(d)+'</option>').join('');
 }
-async function deleteChampion(id){
- const c=db.champions.find(x=>x.id===id);if(!c||!confirm('Remove this champion entry?'))return;
- db.champions=db.champions.filter(x=>x.id!==id);
- if(db.rankings[c.division]?.championId===c.fighterId)db.rankings[c.division].championId=null;
- if(!await save())return;render();
+function rankingCandidates(division,excludeRanked){
+ const r=db.rankings[division];
+ return db.fighters.filter(f=>UniverseData.canRank(f,division)&&
+  (!excludeRanked||(f.id!==r.championId&&!r.contenders.includes(f.id))))
+  .sort((a,b)=>a.name.localeCompare(b.name));
+}
+function rankingFighterLabel(id){
+ const f=db.fighters.find(x=>x.id===id);
+ return f?esc(f.name)+(f.active===false?' <span class="pill draft">Inactive</span>':''):'Unknown fighter';
+}
+function renderRankings(){
+ const d=rankingDivision,r=db.rankings[d],champ=r.championId;
+ const rows=Array.from({length:15},(_,i)=>{
+  const id=r.contenders[i],pos=i+1;
+  return '<div class="ranking-row"><span class="rank-number">#'+pos+'</span><div>'+
+   (id?rankingFighterLabel(id):'<span class="meta">Unassigned</span>')+'</div><div class="rank-actions">'+
+   (id?'<button class="btn small" aria-label="Move up" onclick="moveRanking('+pos+','+(pos-1)+')" '+(pos===1?'disabled':'')+'>↑</button>'+
+    '<button class="btn small" aria-label="Move down" onclick="moveRanking('+pos+','+(pos+1)+')" '+(pos===15?'disabled':'')+'>↓</button>'+
+    '<button class="btn small" onclick="moveRankingDialog('+pos+')">Move</button>'+
+    '<button class="btn small ghost" onclick="removeRanking('+pos+')">Remove</button>':
+    '<button class="btn small" onclick="addRankingDialog('+pos+')">Add</button>')+'</div></div>';
+ }).join('');
+ $('#main').innerHTML='<div class="section-head"><div><h2>Division rankings</h2><p class="sub">Manage champions and contenders manually.</p></div>'+
+ '<label>Division <select class="rank-select" onchange="changeRankingDivision(this.value)">'+divisionOptions(d)+'</select></label></div>'+
+ '<div class="ranking-champion"><div class="eyebrow">Champion</div><h3 style="margin:6px 0">'+
+ (champ?rankingFighterLabel(champ):'Vacant')+'</h3><div class="toolbar">'+
+ '<button class="btn small primary" onclick="championRankingDialog(\''+esc(d)+'\')">'+(champ?'Replace / edit':'Assign champion')+'</button>'+
+ (champ?'<button class="btn small ghost" onclick="removeRankingChampion(\''+esc(d)+'\')">Remove champion</button>':'')+'</div></div>'+
+ '<div class="section-head"><h3>Contenders</h3><span class="meta">#1–#15</span></div><div class="ranking-list">'+rows+'</div>'+
+ '<p class="hint">Rankings change only when you edit them. Fighters must be active in the selected roster division.</p>';
+}
+function addRankingDialog(position){
+ const d=rankingDivision,options=rankingCandidates(d,true);
+ openModal('Add contender · #'+position,
+  '<p class="meta">'+esc(d)+'</p><div class="field"><label for="rankFighter">Active fighter</label>'+
+  '<select id="rankFighter"><option value="">Select fighter</option>'+
+  options.map(f=>'<option value="'+esc(f.id)+'">'+esc(f.name)+'</option>').join('')+'</select></div>'+
+  (options.length?'':'<p class="hint">No unranked active fighters in this division. Add or update a fighter in the roster first.</p>')+
+  '<div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button>'+
+  '<button class="btn primary" onclick="addRanking('+position+')">Add contender</button></div>');
+}
+async function addRanking(position){
+ try{UniverseData.addContender(db,rankingDivision,position,$('#rankFighter').value)}
+ catch(error){return alert(error.message)}
+ if(await save()){closeModal();render()}
+}
+async function moveRanking(from,to){
+ try{UniverseData.moveContender(db,rankingDivision,from,to)}
+ catch(error){return alert(error.message)}
+ if(await save()){closeModal();render()}
+}
+function moveRankingDialog(from){
+ openModal('Move contender from #'+from,'<div class="field"><label for="rankTarget">Destination position</label>'+
+ '<select id="rankTarget">'+Array.from({length:15},(_,i)=>i+1).map(n=>'<option value="'+n+'" '+(n===from?'selected':'')+'>#'+n+'</option>').join('')+
+ '</select></div><p class="hint">Contenders between the positions shift to make room.</p>'+
+ '<div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button>'+
+ '<button class="btn primary" onclick="moveRanking('+from+',Number(document.querySelector(\'#rankTarget\').value))">Move</button></div>');
+}
+async function removeRanking(position){
+ try{UniverseData.removeContender(db,rankingDivision,position)}
+ catch(error){return alert(error.message)}
+ if(await save())render();
+}
+function championRankingDialog(division){
+ const r=db.rankings[division],entry=UniverseData.currentChampionEntry(db,division);
+ const options=rankingCandidates(division,false);
+ openModal('Manage champion · '+division,'<div class="form-grid"><div class="field full"><label for="rankChampion">Active fighter</label>'+
+ '<select id="rankChampion"><option value="">Select fighter</option>'+options.map(f=>'<option value="'+esc(f.id)+'" '+(f.id===r.championId?'selected':'')+'>'+esc(f.name)+'</option>').join('')+
+ '</select></div>'+field('Title defenses','rankDefenses',entry?.defenses??0,'number','min="0" step="1"')+'</div>'+
+ '<p class="hint">Replacing a champion keeps the previous title entry. A contender promoted to champion leaves their contender position vacant.</p>'+
+ '<div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button>'+
+ '<button class="btn primary" onclick="saveRankingChampion(\''+esc(division)+'\')">Save champion</button></div>');
+}
+async function saveRankingChampion(division){
+ const fighterId=$('#rankChampion').value,raw=$('#rankDefenses').value;
+ if(!fighterId)return alert('Select an active fighter.');
+ if(raw===''||!Number.isInteger(Number(raw))||Number(raw)<0)return alert('Enter a whole number of title defenses.');
+ try{UniverseData.setRankingChampion(db,division,fighterId,Number(raw))}
+ catch(error){return alert(error.message)}
+ if(await save()){closeModal();render()}
+}
+async function removeRankingChampion(division){
+ if(!confirm('Remove this champion? Their title entry will be retained.'))return;
+ try{UniverseData.setRankingChampion(db,division,null)}
+ catch(error){return alert(error.message)}
+ if(await save())render();
+}
+function openDivisionRankings(division){
+ rankingDivision=division;nav('rankings');
+}
+function renderChampionships(){
+ const cards=UniverseData.divisions.map(d=>{
+  const id=db.rankings[d].championId,entry=UniverseData.currentChampionEntry(db,d);
+  return '<div class="event-card"><div class="eyebrow">'+esc(d)+'</div><h3>'+
+   (id?rankingFighterLabel(id):'Vacant')+'</h3><div class="meta">'+
+   (entry&&entry.defenses!==undefined?esc(entry.defenses)+' title defenses':'Title defenses not recorded')+
+   '</div><div class="toolbar" style="margin-top:10px"><button class="btn small" onclick="openDivisionRankings(\''+esc(d)+'\')">Manage rankings</button></div></div>';
+ }).join('');
+ const history=db.champions.filter(c=>!UniverseData.divisions.includes(c.division)||c.current===false||db.rankings[c.division].championId!==c.fighterId);
+ $('#main').innerHTML='<h2>Championships</h2><p class="sub">Current champions by division.</p><div class="cards">'+cards+'</div>'+
+ (history.length?'<div class="section-head"><h3>Previous and legacy title entries</h3></div><div class="cards">'+history.map(c=>
+  '<div class="event-card"><div class="eyebrow">'+esc(c.division||'Unassigned')+'</div><h3>'+esc(fighterName(c.fighterId,c.name||'Unknown fighter'))+
+  '</h3><div class="meta">'+(c.defenses===undefined?'Title defenses not recorded':esc(c.defenses)+' title defenses')+'</div></div>').join('')+'</div>':'');
 }
 
 function reviewPanel(){
@@ -289,11 +386,11 @@ function reviewPanel(){
    action='Resolve identity';
   }else if(n.type==='rank'){
    text=n.division+' has conflicting legacy entries for #'+n.position+'. Choose the contender or leave the position empty.';
-   choices=[{id:'',name:'Leave empty'},...db.fighters.filter(f=>n.candidateIds.includes(f.id)).map(f=>({id:f.id,name:label(f)}))];
+   choices=[{id:'',name:'Leave empty'},...db.fighters.filter(f=>n.candidateIds.includes(f.id)&&UniverseData.canRank(f,n.division)).map(f=>({id:f.id,name:label(f)}))];
    action='Set position';
   }else if(n.type==='champion'){
    text='Multiple legacy champions were marked in '+n.division+'. Choose the ranking champion and check the Champions page separately.';
-   choices=[{id:'',name:'Leave empty'},...db.fighters.filter(f=>n.candidateIds.includes(f.id)).map(f=>({id:f.id,name:label(f)}))];
+   choices=[{id:'',name:'Leave empty'},...db.fighters.filter(f=>n.candidateIds.includes(f.id)&&UniverseData.canRank(f,n.division)).map(f=>({id:f.id,name:label(f)}))];
    action='Set champion';
   }else{text=n.message||'Review this legacy migration item in your backup.'}
   return '<div class="panel"><p>'+esc(text)+'</p>'+
@@ -305,20 +402,17 @@ function reviewPanel(){
 async function resolveReview(index){
  const note=UniverseData.reviewNotes(db)[index], choice=$('#reviewChoice'+index).value;
  if(!note)return;
+ const next=structuredClone(db);
  try{
-  if(note.type==='identity')UniverseData.resolveIdentity(db,note.placeholderId,choice||null);
+  if(note.type==='identity')UniverseData.resolveIdentity(next,note.placeholderId,choice||null);
   else if(note.type==='rank'){
-   const r=db.rankings[note.division], pos=note.position-1;
-   if(choice&&(r.championId===choice||r.contenders.some((id,i)=>id===choice&&i!==pos)))throw Error('This fighter already has another ranking position.');
-   while(r.contenders.length<=pos)r.contenders.push(null);
-   r.contenders[pos]=choice||null;
+   UniverseData.removeContender(next,note.division,note.position);
+   if(choice)UniverseData.addContender(next,note.division,note.position,choice);
   }else if(note.type==='champion'){
-   const r=db.rankings[note.division];
-   r.championId=choice||null;
-   r.contenders=r.contenders.map(id=>id===choice?null:id);
+   UniverseData.setRankingChampion(next,note.division,choice||null);
   }else return;
  }catch(error){alert(error.message);return}
- db.migrationNotes.splice(index,1);
+ next.migrationNotes.splice(index,1);db=next;
  if(await save())render();
 }
 async function dismissReview(index){
