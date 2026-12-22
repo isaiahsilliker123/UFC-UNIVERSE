@@ -1,0 +1,9 @@
+{
+  "name": "UFC Universe Event Manager",
+  "short_name": "UFC Universe",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b1016",
+  "theme_color": "#10151c",
+  "icons": []
+}
