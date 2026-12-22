@@ -1,0 +1,331 @@
+const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today=()=>new Date().toISOString().slice(0,10);
+const uid=()=>Math.random().toString(36).slice(2,10);
+const seed={
+ fighters:[
+  {id:'f-gaethje',name:'Justin Gaethje',division:'Lightweight',record:'',rank:'Champion',lastFight:'',notes:''},
+  {id:'f-tsarukyan',name:'Arman Tsarukyan',division:'Lightweight',record:'',rank:'#2',lastFight:'',notes:''},
+  {id:'f-yan',name:'Petr Yan',division:'Bantamweight',record:'',rank:'',lastFight:'',notes:''},
+  {id:'f-omalley',name:'Sean O’Malley',division:'Bantamweight',record:'',rank:'',lastFight:'',notes:''},
+  {id:'f-merab',name:'Merab Dvalishvili',division:'Bantamweight',record:'',rank:'',lastFight:'',notes:''},
+  {id:'f-yadong',name:'Song Yadong',division:'Bantamweight',record:'',rank:'',lastFight:'',notes:''},
+  {id:'f-kape',name:'Manel Kape',division:'Flyweight',record:'',rank:'',lastFight:'',notes:''},
+  {id:'f-moreno',name:'Brandon Moreno',division:'Flyweight',record:'',rank:'',lastFight:'',notes:''}
+ ],
+ events:[
+  {id:'e336',number:'UFC 336',name:'UFC 336',location:'',date:'',status:'Booked',notes:'Previously booked in your EA UFC 6 universe.',fights:[]},
+  {id:'e337',number:'UFC 337',name:'UFC 337',location:'',date:'',status:'Booked',notes:'Previously booked in your EA UFC 6 universe.',fights:[]},
+  {id:'e338',number:'UFC 338',name:'UFC 338: Anaheim',location:'Anaheim, California',date:'',status:'Booked',notes:'Custom event plan.',fights:[
+   {id:'b1',a:'Justin Gaethje',b:'Arman Tsarukyan',division:'Lightweight',rounds:5,title:true,result:''},
+   {id:'b2',a:'Petr Yan',b:'Sean O’Malley',division:'Bantamweight',rounds:5,title:true,result:''},
+   {id:'b3',a:'Merab Dvalishvili',b:'Song Yadong',division:'Bantamweight',rounds:5,title:false,result:''},
+   {id:'b4',a:'Manel Kape',b:'Brandon Moreno',division:'Flyweight',rounds:3,title:false,result:''}
+  ]}
+ ],
+ champions:[]
+};
+const store=UniverseStorage.create(localStorage,navigator.locks);
+let db, storageBlocked=false, saving=false;
+let page='overview';
+function busy(on){
+ saving=on;$('#appRoot').inert=on;$('#modalBack').inert=on;
+}
+function refreshNotice(){
+ const notice=$('#storageNotice');
+ let state;
+ try{state=store.status()}catch(error){notice.hidden=false;notice.textContent='Browser storage is unavailable. Changes cannot be saved.';return}
+ const messages=[];
+ if(state.stale) messages.push('Another tab changed the V2 database. Saving is blocked until you reload. Export this tab first if it contains unsaved work.');
+ if(state.reviewRequired) messages.push('This V2 database predates upgrade tracking. V1 may contain earlier changes. Export and compare both versions before acknowledging V2.');
+ else if(state.legacyChanged) messages.push('An older app changed V1 after migration. Export and review V1 before acknowledging the V2 version.');
+ else if(state.legacyPresent) messages.push('V1 is retained for recovery. Close older UFC Universe tabs and use this version for edits.');
+ else messages.push('Close tabs running older versions before editing. They do not coordinate saves with this version.');
+ if(!state.coordinated) messages.push('Writes require a browser with Web Locks support on localhost or HTTPS. Export remains available.');
+ notice.hidden=!messages.length;
+ notice.innerHTML=messages.map(m=>'<p class="meta">'+esc(m)+'</p>').join('')+
+ '<div class="toolbar">'+(state.stale?'<button class="btn small" onclick="reloadApp()">Reload latest</button>':'')+
+ (state.legacyPresent?'<button class="btn small" onclick="exportLegacy()">Export V1</button>':'')+
+ (state.legacyChanged&&!state.stale&&state.coordinated?'<button class="btn small" onclick="acknowledgeLegacy()">Keep V2 and acknowledge</button>':'')+'</div>';
+}
+function reloadApp(){if(confirm('Reload the latest saved database? Unsaved work in this tab will be discarded.'))location.reload()}
+async function acknowledgeLegacy(){
+ if(!confirm('Keep V2 as the working database? Export and review V1 first. This does not merge V1 changes.'))return;
+ busy(true);
+ try{db=await store.commit(store.snapshot(),{acknowledgeLegacy:true});location.reload()}
+ catch(error){alert(error.message);refreshNotice()}
+ finally{busy(false)}
+}
+async function initialize(){
+ busy(true);
+ try{db=await store.open(seed);render();refreshNotice()}
+ catch(error){
+  storageBlocked=true;
+  $('#main').textContent='Saved data could not be loaded safely. Stored data was left in place. '+error.message;
+  document.querySelectorAll('.top-actions button, .tab').forEach(b=>b.disabled=true);
+ }finally{busy(false)}
+}
+async function save(){
+ if(storageBlocked||saving)return false;
+ busy(true);
+ try{db=await store.commit(db);refreshNotice();return true}
+ catch(error){
+  let state={stale:true};try{state=store.status()}catch(ignored){}
+  if(!state.stale&&!state.legacyChanged)db=store.snapshot()||db;
+  refreshNotice();alert('Changes were not saved. '+error.message);return false;
+ }finally{busy(false)}
+}
+function allFights(){return db.events.flatMap(e=>e.fights.map(f=>({...f,event:e.name,eventDate:e.date,eventId:e.id})))}
+function fighterName(id,fallback=''){return db.fighters.find(f=>f.id===id)?.name||fallback}
+function boutName(b,side){return fighterName(b[side==='a'?'fighterAId':'fighterBId'],b[side])}
+function nav(p){page=p;document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.page===p));render()}
+$('#tabs').addEventListener('click',e=>{let b=e.target.closest('[data-page]');if(b)nav(b.dataset.page)});
+function stat(label,val,sub=''){return `<div class="stat"><span>${label}</span><strong>${val}</strong>${sub?`<em>${sub}</em>`:''}</div>`}
+function eventCard(e){return `<article class="event-card"><div class="eyebrow">${esc(e.number||'UFC EVENT')} · ${e.fights.length} BOUTS</div><h3>${esc(e.name)}</h3><div class="meta">${esc(e.location||'Location TBD')} · ${e.date?new Date(e.date+'T12:00:00').toLocaleDateString():'Date TBD'}</div><p><span class="pill ${e.status.toLowerCase()}">${esc(e.status)}</span></p><div class="toolbar"><button class="btn small" onclick="viewEvent('${e.id}')">Manage card</button><button class="btn small ghost" onclick="editEvent('${e.id}')">Edit event</button></div></article>`}
+function render(){
+ let m=$('#main');
+ if(page==='overview'){
+ let booked=allFights().length, champs=db.champions.length;
+  m.innerHTML=`<h2>Command Center</h2><p class="sub">Your custom UFC universe, all in one place.</p><div class="grid">${stat('Events',db.events.length)}${stat('Fighters',db.fighters.length)}${stat('Booked bouts',booked)}${stat('Champions tracked',champs)}</div>
+  <div class="section-head"><h3>Upcoming events</h3><button class="btn small primary" onclick="newEvent()">＋ New event</button></div><div class="cards">${db.events.filter(e=>e.status!=='Completed').sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')).slice(0,4).map(eventCard).join('')||'<div class="empty">No upcoming events yet.</div>'}</div>
+  <div class="section-head"><h3>Recent roster</h3><button class="btn small" onclick="nav('fighters')">Open roster →</button></div>${rosterTable(db.fighters.filter(f=>f.active!==false).slice(0,5))}
+  <div class="panel"><h3>Quick actions</h3><div class="toolbar"><button class="btn primary" onclick="newEvent()">＋ Create event</button><button class="btn" onclick="newFighter()">＋ Add fighter</button><button class="btn" onclick="newBoutPrompt()">＋ Add a bout</button></div></div>`;
+ }else if(page==='events'){
+  m.innerHTML=`<div class="section-head"><div><h2>Events</h2><p class="sub">Build cards, schedule dates and record results.</p></div><button class="btn primary" onclick="newEvent()">＋ New event</button></div><div class="cards">${db.events.map(eventCard).join('')||'<div class="empty">No events created yet.</div>'}</div>`;
+ }else if(page==='fighters'){
+  renderRoster();
+ }else if(page==='schedule'){
+  m.innerHTML=`<h2>Event schedule</h2><p class="sub">See booked appearances and event dates.</p><div class="section-head"><h3>Event calendar</h3><div class="toolbar"><button class="btn small" onclick="changeMonth(-1)">←</button><span id="monthLabel" class="pill"></span><button class="btn small" onclick="changeMonth(1)">→</button></div></div><div class="panel"><div class="calendar" id="calendar"></div></div><div class="section-head"><h3>Upcoming fighter bookings</h3></div>${bookingsTable()}`;
+  drawCalendar();
+ }else if(page==='titles'){
+  m.innerHTML=`<div class="section-head"><div><h2>Championships</h2><p class="sub">Keep your title picture and champions up to date.</p></div><button class="btn primary" onclick="newChampion()">＋ Set champion</button></div>${db.champions.length?`<div class="cards">${db.champions.map(c=>`<div class="event-card"><div class="eyebrow">${esc(c.division)} · CHAMPION</div><h3>${esc(fighterName(c.fighterId,c.name))}</h3><div class="meta">${esc(c.defenses||0)} title defenses</div><p><button class="btn small" onclick="deleteChampion('${c.id}')">Remove</button></p></div>`).join('')}</div>`:'<div class="empty"><strong>No champions entered yet</strong>Add your current champions to start tracking title reigns.</div>'}`;
+ }
+ if(page==='overview'&&db.migrationNotes?.length){
+  m.innerHTML=reviewPanel()+m.innerHTML;
+ }
+}
+function bookingsTable(){let rows=allFights().filter(f=>f.eventDate&&f.eventDate>=today());return rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Event</th><th>Matchup</th><th>Division</th></tr></thead><tbody>${rows.sort((a,b)=>a.eventDate.localeCompare(b.eventDate)).map(f=>`<tr><td>${f.eventDate}</td><td>${esc(f.event)}</td><td>${esc(boutName(f,'a'))} vs ${esc(boutName(f,'b'))}</td><td>${esc(f.division)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No dated fighter bookings yet. Add event dates to populate this list.</div>'}
+let calMonth=new Date();function changeMonth(n){calMonth.setMonth(calMonth.getMonth()+n);drawCalendar()}
+function drawCalendar(){let y=calMonth.getFullYear(),mo=calMonth.getMonth(),first=new Date(y,mo,1),days=new Date(y,mo+1,0).getDate(),start=first.getDay();$('#monthLabel').textContent=first.toLocaleDateString(undefined,{month:'long',year:'numeric'});let cells=[];for(let i=0;i<start;i++)cells.push('<div class="day muted"></div>');for(let d=1;d<=days;d++){let ds=`${y}-${String(mo+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`,events=db.events.filter(e=>e.date===ds);cells.push(`<div class="day ${ds===today()?'today':''}"><span class="num">${d}</span>${events.map(e=>`<span class="event-dot">${esc(e.number||e.name)}</span>`).join('')}</div>`)}$('#calendar').innerHTML=['S','M','T','W','T','F','S'].map(x=>`<div class="day" style="min-height:auto;text-align:center;color:#93a2b2;font-weight:800">${x}</div>`).join('')+cells.join('')}
+function openModal(title,body){$('#modalTitle').textContent=title;$('#modalBody').innerHTML=body;$('#modalBack').classList.add('show')}
+function closeModal(){$('#modalBack').classList.remove('show')}$('#closeModal').onclick=closeModal;$('#modalBack').addEventListener('click',e=>{if(e.target.id==='modalBack')closeModal()});
+function field(label,id,value='',type='text',extra=''){return `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(value)}" ${extra}></div>`}
+function newEvent(){openModal('Create event',`<div class="form-grid">${field('Event number','evNum','UFC '+(338+db.events.length-3))}${field('Event name','evName','UFC Fight Night')}${field('Location','evLoc')}${field('Date','evDate','','date')}<div class="field"><label>Status</label><select id="evStatus"><option>Draft</option><option selected>Booked</option><option>Completed</option></select></div><div class="field full"><label>Notes</label><input id="evNotes" placeholder="Venue, theme, booking notes…"></div></div><div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveEvent()">Create event</button></div>`)}
+async function saveEvent(id){let e=id?db.events.find(x=>x.id===id):{id:uid(),fights:[]};Object.assign(e,{number:$('#evNum').value,name:$('#evName').value||$('#evNum').value,location:$('#evLoc').value,date:$('#evDate').value,status:$('#evStatus').value,notes:$('#evNotes').value});if(!id)db.events.push(e);if(!await save())return;closeModal();render()}
+function editEvent(id){let e=db.events.find(x=>x.id===id);openModal('Edit event',`<div class="form-grid">${field('Event number','evNum',e.number)}${field('Event name','evName',e.name)}${field('Location','evLoc',e.location)}${field('Date','evDate',e.date,'date')}<div class="field"><label>Status</label><select id="evStatus">${['Draft','Booked','Completed'].map(s=>`<option ${e.status===s?'selected':''}>${s}</option>`).join('')}</select></div><div class="field full"><label>Notes</label><input id="evNotes" value="${esc(e.notes)}"></div></div><div class="modal-actions"><button class="btn danger" onclick="deleteEvent('${id}')">Delete</button><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveEvent('${id}')">Save changes</button></div>`)}
+async function deleteEvent(id){if(confirm('Delete this event and its card?')){db.events=db.events.filter(e=>e.id!==id);if(!await save())return;closeModal();render()}}
+function newBoutPrompt(){if(!db.events.length){alert('Create an event first.');return}newBout(db.events[0].id)}
+function downloadJson(text,name){
+ const blob=new Blob([text],{type:'application/json'}),a=document.createElement('a');
+ a.href=URL.createObjectURL(blob);a.download=name;a.click();URL.revokeObjectURL(a.href);
+}
+function exportLegacy(){const raw=store.legacyText();if(raw!==null)downloadJson(raw,'ufc-universe-v1-backup.json')}
+$('#exportBtn').onclick=()=>downloadJson(JSON.stringify(db,null,2),'ufc-universe-backup.json');
+$('#importBtn').onclick=()=>$('#importFile').click();$('#importFile').onchange=async e=>{
+ let incoming;
+ try{
+  const file=e.target.files[0];if(!file)return;
+  incoming=UniverseData.migrate(JSON.parse(await file.text()));
+  if(!confirm('Replace the current universe with this backup? The current version will be saved locally before replacement.'))return;
+ }catch(error){alert('Backup rejected. No data was replaced. '+error.message);e.target.value='';return}
+ try{
+  busy(true);
+  db=await store.commit(incoming,{backup:true});
+ }catch(error){alert('Import was not saved. '+error.message);refreshNotice();return}
+ finally{busy(false);e.target.value=''}
+ refreshNotice();
+ try{render();alert('Backup imported.')}
+ catch(error){alert('Backup was saved, but the screen could not refresh. Reload the app. '+error.message)}
+};
+
+if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(()=>{});
+
+// Inactive fighters remain addressable by every historical bout.
+var showInactive=false;
+function rosterTable(fighters){
+ return '<div class="table-wrap"><table class="data-table"><thead><tr><th>Fighter</th><th>Division</th><th>Last fight</th><th>Status</th><th></th></tr></thead><tbody>'+
+ fighters.map(f=>'<tr><td><b>'+esc(f.name)+'</b><div class="meta">'+esc(f.record||'Record not entered')+'</div></td><td>'+esc(f.division)+'</td><td>'+esc(f.lastFight||'—')+'</td><td>'+ (f.active===false?'Inactive':'Active')+'</td><td><button class="btn small" onclick="editFighter(\''+esc(f.id)+'\')">Edit</button></td></tr>').join('')+
+ '</tbody></table></div>';
+}
+function renderRoster(){
+ const m=$('#main');
+ m.innerHTML='<div class="section-head"><div><h2>Fighter roster</h2><p class="sub">Manage fighters and their historical identities.</p></div><button class="btn primary" onclick="newFighter()">＋ Add fighter</button></div>'+
+ '<div class="toolbar"><input class="search" id="fighterSearch" placeholder="Search fighters…"><select class="search" id="divisionFilter"><option value="">All divisions</option>'+
+ [...new Set(db.fighters.map(f=>f.division))].sort().map(d=>'<option>'+esc(d)+'</option>').join('')+
+ '</select><label><input type="checkbox" id="showInactive" '+(showInactive?'checked':'')+'> Include inactive</label></div><div id="rosterResults" style="margin-top:12px"></div>';
+ $('#fighterSearch').oninput=filterFighters;$('#divisionFilter').onchange=filterFighters;
+ $('#showInactive').onchange=()=>{showInactive=$('#showInactive').checked;filterFighters()};filterFighters();
+}
+function filterFighters(){
+ const q=UniverseData.key($('#fighterSearch').value),d=$('#divisionFilter').value;
+ $('#rosterResults').innerHTML=rosterTable(db.fighters.filter(f=>(showInactive||f.active!==false)&&UniverseData.key(f.name).includes(q)&&(!d||f.division===d)));
+}
+function fighterForm(f){
+ return '<div class="form-grid">'+field('Fighter name','fn',f.name||'')+field('Division','fd',f.division||'Lightweight')+
+ field('Record','fr',f.record||'')+field('Last fight date','fl',f.lastFight||'','date')+
+ '<div class="field full"><label for="fnotes">Notes</label><input id="fnotes" value="'+esc(f.notes||'')+'"></div></div>';
+}
+function newFighter(){
+ openModal('Add fighter',fighterForm({})+'<div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveFighter()">Add fighter</button></div>');
+}
+function editFighter(id){
+ const f=db.fighters.find(x=>x.id===id);if(!f)return;
+ if(f.mergedIntoId){
+  openModal('Merged fighter','<p>This historical record was linked to '+esc(fighterName(f.mergedIntoId))+'.</p><div class="modal-actions"><button class="btn" onclick="closeModal()">Close</button></div>');return;
+ }
+ openModal('Edit fighter',fighterForm(f)+'<div class="hint">The fighter ID stays the same when the name changes.</div><div class="modal-actions">'+
+ '<button class="btn danger" onclick="toggleFighter(\''+esc(id)+'\')">'+(f.active===false?'Reactivate':'Remove from roster')+'</button>'+
+ '<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveFighter(\''+esc(id)+'\')">Save fighter</button></div>');
+}
+async function saveFighter(id){
+ const name=$('#fn').value.trim();
+ if(!UniverseData.key(name))return alert('Enter a fighter name.');
+ if(UniverseData.findByName(db,name).some(f=>f.id!==id))return alert('A fighter with this name already exists, including inactive fighters.');
+ const f=id?db.fighters.find(x=>x.id===id):UniverseData.addFighter(db,name,$('#fd').value);
+ if(!f)return;
+ Object.assign(f,{name,division:$('#fd').value.trim()||'Unassigned',record:$('#fr').value,lastFight:$('#fl').value,notes:$('#fnotes').value});
+ if(!await save())return;closeModal();render();
+}
+async function toggleFighter(id){
+ const f=db.fighters.find(x=>x.id===id);if(!f||f.mergedIntoId)return;
+ if(f.active!==false&&!confirm('Remove this fighter from the active roster? Historical fights will be kept.'))return;
+ f.active=f.active===false;if(!await save())return;closeModal();render();
+}
+function viewEvent(id){
+ const e=db.events.find(x=>x.id===id);
+ const fights=e.fights.map(b=>'<div><div class="fight-card"><div class="fighter">'+esc(boutName(b,'a'))+'<small>'+esc(b.division)+'</small></div>'+
+ '<div class="vs">VS'+(b.title?' · TITLE':'')+'</div><div class="fighter">'+esc(boutName(b,'b'))+'<small>'+esc(b.rounds)+' rounds</small></div></div>'+
+ '<div class="toolbar" style="justify-content:center;margin:5px 0 10px"><span class="meta">'+
+ (b.result?'Result: '+esc(b.result.winnerId?fighterName(b.result.winnerId):b.result.winner)+' · '+esc(b.result.method)+' R'+esc(b.result.round):'Result not entered')+
+ '</span><button class="btn small" onclick="recordFight(\''+esc(id)+'\',\''+esc(b.id)+'\')">'+(b.result?'Edit result':'Record result')+'</button></div></div>').join('');
+ openModal(e.name,'<div class="meta">'+esc(e.location||'Location TBD')+' · '+esc(e.date||'Date TBD')+' · '+esc(e.status)+'</div>'+
+ '<div class="section-head"><h3>Fight card ('+e.fights.length+')</h3><button class="btn small primary" onclick="newBout(\''+esc(id)+'\')">＋ Add bout</button></div>'+
+ '<div class="fight-list">'+(fights||'<div class="empty">No bouts booked yet.</div>')+'</div><div class="modal-actions"><button class="btn" onclick="closeModal()">Close</button>'+
+ '<button class="btn" onclick="editEvent(\''+esc(id)+'\')">Edit event</button></div>');
+}
+function newBout(eventId){
+ const options=db.fighters.filter(f=>f.active!==false).map(f=>'<option value="'+esc(f.name)+'"></option>').join('');
+ openModal('Book a fight','<div class="form-grid">'+field('Fighter A','boutA','','text','list="boutRoster"')+
+ field('Fighter B','boutB','','text','list="boutRoster"')+'<datalist id="boutRoster">'+options+'</datalist>'+
+ field('Division','boutDiv','Lightweight')+
+ '<div class="field"><label>Rounds</label><select id="boutRounds"><option>3</option><option selected>5</option></select></div>'+
+ '<div class="field"><label>Title fight?</label><select id="boutTitle"><option value="no">No</option><option value="yes">Yes</option></select></div></div>'+
+ '<p class="hint">New names will be added to the roster. Reactivate inactive fighters in the roster first.</p>'+
+ '<div class="modal-actions"><button class="btn" onclick="viewEvent(\''+esc(eventId)+'\')">Cancel</button>'+
+ '<button class="btn primary" onclick="saveBout(\''+esc(eventId)+'\')">Book bout</button></div>');
+}
+async function saveBout(eventId){
+ const a=$('#boutA').value.trim(),b=$('#boutB').value.trim(),div=$('#boutDiv').value.trim()||'Unassigned';
+ const e=db.events.find(x=>x.id===eventId);if(!e)return;
+ if(!UniverseData.key(a)||!UniverseData.key(b)||UniverseData.key(a)===UniverseData.key(b))return alert('Enter two different fighter names.');
+ const matches=[a,b].map(n=>UniverseData.findByName(db,n));
+ if(matches.some(m=>m.length>1||m.some(f=>f.active===false)))return alert('A name is ambiguous or inactive. Review the roster before booking.');
+ const fa=matches[0][0]||UniverseData.addFighter(db,a,div);
+ const fb=matches[1][0]||UniverseData.addFighter(db,b,div);
+ e.fights.push({id:UniverseData.id(),fighterAId:fa.id,fighterBId:fb.id,a:fa.name,b:fb.name,division:div,
+  rounds:Number($('#boutRounds').value),title:$('#boutTitle').value==='yes',result:''});
+ if(!await save())return;render();viewEvent(eventId);
+}
+function recordFight(eventId,fightId){
+ const e=db.events.find(x=>x.id===eventId),b=e.fights.find(x=>x.id===fightId),r=b.result||{};
+ const choices=[['fighter:'+b.fighterAId,fighterName(b.fighterAId)],['fighter:'+b.fighterBId,fighterName(b.fighterBId)],['Draw','Draw'],['No contest','No contest']];
+ const selected=r.winnerId?'fighter:'+r.winnerId:r.winner||'';
+ openModal('Record fight result','<div class="form-grid"><div class="field full"><label>Winner</label><select id="rw"><option value="">Select winner</option>'+
+ choices.map(([v,label])=>'<option value="'+esc(v)+'" '+(v===selected||label===selected?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select></div>'+
+ '<div class="field"><label>Method</label><select id="rm">'+['KO/TKO','Submission','Decision - Unanimous','Decision - Split','Decision - Majority','Draw','No contest'].map(v=>'<option '+(r.method===v?'selected':'')+'>'+v+'</option>').join('')+'</select></div>'+
+ '<div class="field"><label>Round</label><select id="rr">'+Array.from({length:Number(b.rounds)||5},(_,i)=>i+1).map(v=>'<option '+(Number(r.round||3)===v?'selected':'')+'>'+v+'</option>').join('')+'</select></div>'+
+ '<div class="field full"><label>Result date</label><input id="rd" type="date" value="'+esc(r.date||e.date||today())+'"></div></div>'+
+ '<div class="hint">Saving updates last-fight dates. Rankings stay unchanged.</div><div class="modal-actions">'+
+ '<button class="btn" onclick="viewEvent(\''+esc(eventId)+'\')">Cancel</button>'+
+ '<button class="btn primary" onclick="saveFightResult(\''+esc(eventId)+'\',\''+esc(fightId)+'\')">Save result</button></div>');
+}
+async function saveFightResult(eventId,fightId){
+ const e=db.events.find(x=>x.id===eventId),b=e.fights.find(x=>x.id===fightId),choice=$('#rw').value;
+ if(!choice)return alert('Select a winner, draw or no contest.');
+ const previousDate=b.result?.date||((b.result&&typeof b.result==='object')?e.date:'')||'';
+ const date=$('#rd').value||today(),winnerId=choice.startsWith('fighter:')?choice.slice(8):null;
+ b.result={winnerId,winner:winnerId?fighterName(winnerId):choice,method:$('#rm').value,round:Number($('#rr').value),date};
+ for(const id of [b.fighterAId,b.fighterBId]){
+  const f=db.fighters.find(x=>x.id===id);
+  if(f){
+   const latest=UniverseData.latestFightDate(db,id);
+   const manual=f.lastFight&&f.lastFight!==previousDate?f.lastFight:'';
+   f.lastFight=[latest,manual].sort().at(-1)||'';
+  }
+ }
+ if(!await save())return;render();viewEvent(eventId);
+}
+function newChampion(){
+ openModal('Set champion','<div class="form-grid"><div class="field"><label>Fighter</label><select id="cn">'+
+ db.fighters.filter(f=>f.active!==false).map(f=>'<option value="'+esc(f.id)+'">'+esc(f.name)+'</option>').join('')+'</select></div>'+
+ '<div class="field"><label>Division</label><select id="cd">'+UniverseData.divisions.map(d=>'<option>'+d+'</option>').join('')+'</select></div>'+
+ field('Title defenses','cdef','0','number','min="0"')+'</div><div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button>'+
+ '<button class="btn primary" onclick="saveChampion()">Save champion</button></div>');
+}
+async function saveChampion(){
+ const f=db.fighters.find(x=>x.id===$('#cn').value),d=$('#cd').value;if(!f)return alert('Add a fighter first.');
+ if(db.champions.some(c=>c.division===d))return alert('Remove the existing champion for this division first.');
+ db.champions.push({id:UniverseData.id(),fighterId:f.id,name:f.name,division:d,defenses:Math.max(0,Number($('#cdef').value)||0)});
+ db.rankings[d].championId=f.id;
+ db.rankings[d].contenders=db.rankings[d].contenders.map(id=>id===f.id?null:id);
+ if(!await save())return;closeModal();render();
+}
+async function deleteChampion(id){
+ const c=db.champions.find(x=>x.id===id);if(!c||!confirm('Remove this champion entry?'))return;
+ db.champions=db.champions.filter(x=>x.id!==id);
+ if(db.rankings[c.division]?.championId===c.fighterId)db.rankings[c.division].championId=null;
+ if(!await save())return;render();
+}
+
+function reviewPanel(){
+ const notes=UniverseData.reviewNotes(db);
+ return '<div class="panel"><details open><summary>Migration items to review</summary>'+
+ notes.map((n,i)=>{
+  if(!n)return '';
+  let text='',choices=[],action='';
+  const label=f=>f.name+' · '+(f.division||'Unassigned')+' · '+f.id;
+  if(n.type==='identity'){
+   text='Historical name "'+n.name+'" could not be matched uniquely. Choose the correct fighter or keep the separate inactive record.';
+   choices=[{id:'',name:'Keep separate'},...db.fighters.filter(f=>f.id!==n.placeholderId&&!f.mergedIntoId&&!f.legacyUnresolvedName).map(f=>({id:f.id,name:label(f)}))];
+   action='Resolve identity';
+  }else if(n.type==='rank'){
+   text=n.division+' has conflicting legacy entries for #'+n.position+'. Choose the contender or leave the position empty.';
+   choices=[{id:'',name:'Leave empty'},...db.fighters.filter(f=>n.candidateIds.includes(f.id)).map(f=>({id:f.id,name:label(f)}))];
+   action='Set position';
+  }else if(n.type==='champion'){
+   text='Multiple legacy champions were marked in '+n.division+'. Choose the ranking champion and check the Champions page separately.';
+   choices=[{id:'',name:'Leave empty'},...db.fighters.filter(f=>n.candidateIds.includes(f.id)).map(f=>({id:f.id,name:label(f)}))];
+   action='Set champion';
+  }else{text=n.message||'Review this legacy migration item in your backup.'}
+  return '<div class="panel"><p>'+esc(text)+'</p>'+
+   (action?'<div class="toolbar"><select class="search" id="reviewChoice'+i+'">'+choices.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join('')+
+   '</select><button class="btn small" onclick="resolveReview('+i+')">'+action+'</button></div>':
+   '<button class="btn small" onclick="dismissReview('+i+')">Mark reviewed</button>')+'</div>';
+ }).join('')+'</details></div>';
+}
+async function resolveReview(index){
+ const note=UniverseData.reviewNotes(db)[index], choice=$('#reviewChoice'+index).value;
+ if(!note)return;
+ try{
+  if(note.type==='identity')UniverseData.resolveIdentity(db,note.placeholderId,choice||null);
+  else if(note.type==='rank'){
+   const r=db.rankings[note.division], pos=note.position-1;
+   if(choice&&(r.championId===choice||r.contenders.some((id,i)=>id===choice&&i!==pos)))throw Error('This fighter already has another ranking position.');
+   while(r.contenders.length<=pos)r.contenders.push(null);
+   r.contenders[pos]=choice||null;
+  }else if(note.type==='champion'){
+   const r=db.rankings[note.division];
+   r.championId=choice||null;
+   r.contenders=r.contenders.map(id=>id===choice?null:id);
+  }else return;
+ }catch(error){alert(error.message);return}
+ db.migrationNotes.splice(index,1);
+ if(await save())render();
+}
+async function dismissReview(index){
+ if(!confirm('Mark this migration item as reviewed?'))return;
+ db.migrationNotes.splice(index,1);
+ if(await save())render();
+}
+window.addEventListener("storage",e=>{if(e.key===null||[UniverseStorage.V1,UniverseStorage.V2].includes(e.key))refreshNotice()});
+window.addEventListener("focus",refreshNotice);
+const ready=initialize();
