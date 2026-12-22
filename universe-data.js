@@ -53,12 +53,18 @@ const UniverseData = (() => {
     for (const c of data.champions) {
       if (!c || typeof c.id !== 'string' || !c.id || championIds.has(c.id) || (c.fighterId && !ids.has(c.fighterId))) throw Error('Invalid champion entry.');
       fields(c, ['name','division','fighterId'], [], 'Champion');
+      if (c.current !== undefined && typeof c.current !== 'boolean') throw Error('Invalid championship status.');
       if (c.defenses !== undefined && (!Number.isInteger(c.defenses) || c.defenses < 0)) throw Error('Invalid title defenses.');
       championIds.add(c.id);
     }
     for (const d of divisions) {
       const r = data.rankings[d];
-      if (!r || !Array.isArray(r.contenders) || (r.championId && !ids.has(r.championId)) || r.contenders.some(x => x !== null && !ids.has(x)) || new Set(r.contenders.filter(Boolean)).size !== r.contenders.filter(Boolean).length || (r.championId && r.contenders.includes(r.championId))) throw Error('Invalid rankings for ' + d);
+      if (!r || !Array.isArray(r.contenders) || r.contenders.length>15 || (r.championId && !ids.has(r.championId)) || r.contenders.some(x => x !== null && !ids.has(x)) || new Set(r.contenders.filter(Boolean)).size !== r.contenders.filter(Boolean).length || (r.championId && r.contenders.includes(r.championId))) throw Error('Invalid rankings for ' + d);
+      if (r.championId !== null && (typeof r.championId !== 'string' || !r.championId)) throw Error('Invalid champion ID for ' + d);
+      for (const fighterId of [r.championId, ...r.contenders]) {
+        if (fighterId !== null && !canRank(data.fighters.find(f => f.id === fighterId), d))
+          throw Error('Rankings for ' + d + ' must contain active fighters from that division.');
+      }
     }
     if (data.legacyFingerprint !== undefined && typeof data.legacyFingerprint !== 'string') throw Error('Invalid upgrade information.');
     if (data.legacyReviewRequired !== undefined && typeof data.legacyReviewRequired !== 'boolean') throw Error('Invalid upgrade review status.');
@@ -128,21 +134,28 @@ const UniverseData = (() => {
         }
       }
     }
-    const championIds = new Set();
+    const championIds = new Set(), legacyTitleCandidates = new Map();
     for (const c of data.champions) {
       if (typeof c.id !== 'string' || !c.id || championIds.has(c.id)) c.id = id();
       championIds.add(c.id);
       if (c.name) c.fighterId = resolve(c.name, c.division);
-      if (divisions.includes(c.division) && c.fighterId && !data.rankings[c.division].championId) data.rankings[c.division].championId = c.fighterId;
+      if (divisions.includes(c.division) && c.fighterId && c.current!==false) {
+        if (canRank(data.fighters.find(f=>f.id===c.fighterId),c.division)) {
+          if (!legacyTitleCandidates.has(c.division)) legacyTitleCandidates.set(c.division,new Set());
+          legacyTitleCandidates.get(c.division).add(c.fighterId);
+        }
+        else data.migrationNotes.push('Champion entry for '+c.division+' needs review: '+c.name);
+      }
     }
     // Preserve legacy rank labels; only unambiguous numbered positions seed the new structure.
     for (const d of divisions) {
       const r = data.rankings[d];
-      const legacyChampions = data.fighters.filter(f => f.division === d && key(f.rank) === 'champion');
-      if (!r.championId && legacyChampions.length === 1) r.championId = legacyChampions[0].id;
-      if (legacyChampions.length > 1) data.migrationNotes.push({type:'champion', division:d, candidateIds:legacyChampions.map(f=>f.id)});
+      const legacyChampions = data.fighters.filter(f => canRank(f,d) && key(f.rank) === 'champion');
+      const candidates = [...new Set([...(legacyTitleCandidates.get(d)||[]), ...legacyChampions.map(f=>f.id)])];
+      if (candidates.length === 1) r.championId = candidates[0];
+      if (candidates.length > 1) data.migrationNotes.push({type:'champion', division:d, candidateIds:candidates});
       const positions = new Map();
-      for (const f of data.fighters.filter(f => f.division === d)) {
+      for (const f of data.fighters.filter(f => canRank(f,d))) {
         const match = /^#(\d+)$/.exec(String(f.rank || '').trim());
         if (match && +match[1] >= 1 && +match[1] <= 15 && f.id !== r.championId) {
           const pos = +match[1] - 1;
@@ -190,6 +203,9 @@ const UniverseData = (() => {
     if (!placeholder?.legacyUnresolvedName) throw Error('Historical reference is no longer available.');
     if (!targetId) { delete placeholder.legacyUnresolvedName; return; }
     if (targetId===placeholderId || !data.fighters.some(f=>f.id===targetId && !f.mergedIntoId && !f.legacyUnresolvedName)) throw Error('Select another resolved fighter.');
+    const target=data.fighters.find(f=>f.id===targetId);
+    if (rankingReferences(data,placeholderId).some(d=>!canRank(target,d)))
+      throw Error('Remove the unresolved fighter from their rankings before linking this identity.');
     for (const e of data.events) for (const b of e.fights) {
       if ((b.fighterAId===placeholderId && b.fighterBId===targetId) || (b.fighterBId===placeholderId && b.fighterAId===targetId))
         throw Error('These fighters appear on opposite sides of a bout. Keep them separate.');
@@ -218,6 +234,73 @@ const UniverseData = (() => {
       (b.fighterAId===fighterId || b.fighterBId===fighterId) && b.result && typeof b.result==='object'
     ).map(b=>b.result.date || e.date || '')).filter(d=>d && validDate(d)).sort().at(-1) || '';
   }
+  function rankingFor(data, division) {
+    if (!divisions.includes(division)) throw Error('Choose a valid division.');
+    return data.rankings[division];
+  }
+  function canRank(f, division) {
+    return !!f && f.active!==false && !f.mergedIntoId && !f.legacyUnresolvedName && key(f.division)===key(division);
+  }
+  function eligibleFighter(data, division, fighterId) {
+    const f=data.fighters.find(x=>x.id===fighterId);
+    if (!f || f.active===false || f.mergedIntoId || f.legacyUnresolvedName) throw Error('Choose an active roster fighter.');
+    if (key(f.division)!==key(division)) throw Error('This fighter belongs to a different roster division.');
+    return f;
+  }
+  function slotsFor(ranking) { return Array.from({length:15},(_,i)=>ranking.contenders[i]||null); }
+  function writeSlots(ranking, slots) {
+    while (slots.length && slots.at(-1)===null) slots.pop();
+    ranking.contenders=slots;
+  }
+  function positionIndex(position) {
+    if (!Number.isInteger(position) || position<1 || position>15) throw Error('Choose a position from #1 to #15.');
+    return position-1;
+  }
+  function addContender(data, division, position, fighterId) {
+    const r=rankingFor(data,division), i=positionIndex(position);
+    eligibleFighter(data,division,fighterId);
+    if (r.championId===fighterId || r.contenders.includes(fighterId)) throw Error('This fighter is already ranked in this division.');
+    const slots=slotsFor(r);
+    if (slots[i]) throw Error('That position is occupied. Move or remove its contender first.');
+    slots[i]=fighterId; writeSlots(r,slots);
+  }
+  function removeContender(data, division, position) {
+    const r=rankingFor(data,division), slots=slotsFor(r);
+    slots[positionIndex(position)]=null; writeSlots(r,slots);
+  }
+  function moveContender(data, division, from, to) {
+    const r=rankingFor(data,division), slots=slotsFor(r), a=positionIndex(from), b=positionIndex(to);
+    if (!slots[a]) throw Error('There is no contender at the starting position.');
+    if (a===b) return;
+    const [fighter]=slots.splice(a,1); slots.splice(b,0,fighter); writeSlots(r,slots);
+  }
+  function currentChampionEntry(data, division) {
+    const id=rankingFor(data,division).championId;
+    return id ? data.champions.find(c=>c.division===division && c.fighterId===id && c.current!==false) : undefined;
+  }
+  function setRankingChampion(data, division, fighterId, defenses) {
+    const r=rankingFor(data,division);
+    const fighter=fighterId ? eligibleFighter(data,division,fighterId) : null;
+    if (defenses!==undefined && (!Number.isInteger(defenses) || defenses<0)) throw Error('Enter a whole number of title defenses.');
+    if (r.championId===fighterId && fighterId) {
+      const existing=currentChampionEntry(data,division);
+      if (existing) { if (defenses!==undefined) existing.defenses=defenses; return; }
+    }
+    if (r.championId && r.championId!==fighterId && !currentChampionEntry(data,division)) {
+      const previous=data.fighters.find(f=>f.id===r.championId);
+      if (previous) data.champions.push({id:id(),fighterId:previous.id,name:previous.name,division,current:false});
+    }
+    // Retain previous championship entries as history.
+    for (const c of data.champions) if (c.division===division && c.current!==false) c.current=false;
+    r.championId=fighterId||null;
+    if (fighter) {
+      writeSlots(r,slotsFor(r).map(id=>id===fighterId?null:id));
+      data.champions.push({id:id(),fighterId,name:fighter.name,division,defenses:defenses??0,current:true});
+    }
+  }
+  function rankingReferences(data, fighterId) {
+    return divisions.filter(d=>data.rankings[d].championId===fighterId || data.rankings[d].contenders.includes(fighterId));
+  }
   function addFighter(data, name, division) {
     if (!key(name)) throw Error('Enter a fighter name.');
     if (findByName(data, name).length) throw Error('A fighter with this name already exists. Select the existing fighter.');
@@ -225,6 +308,7 @@ const UniverseData = (() => {
     data.fighters.push(f);
     return f;
   }
-  return { divisions, key, id, validate, migrate, findByName, addFighter, validDate, reviewNotes, resolveIdentity, latestFightDate };
+  return { divisions, key, id, validate, migrate, findByName, addFighter, validDate, reviewNotes, resolveIdentity, latestFightDate,
+    addContender, removeContender, moveContender, setRankingChampion, currentChampionEntry, rankingReferences, canRank };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = UniverseData;
