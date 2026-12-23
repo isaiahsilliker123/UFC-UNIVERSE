@@ -150,6 +150,7 @@ test('failed storage writes during import leave the active database unchanged',a
 });
 test('correcting a result recalculates latest dates across recorded bouts',async()=>{
  const source=legacy();
+ source.events[1].status='Completed';
  source.events[1].date='2025-03-01';
  source.events[1].fights=[{id:'later',a:'Alex One',b:'Ben Two',rounds:3,result:{winner:'Ben Two',round:1,date:'2025-03-01'}}];
  source.fighters[0].lastFight=source.fighters[1].lastFight='2025-03-01';
@@ -157,6 +158,9 @@ test('correcting a result recalculates latest dates across recorded bouts',async
  const ranks=a.run('JSON.stringify(db.rankings)');
  for(const [k,v] of Object.entries({'#rw':'fighter:b','#rm':'KO/TKO','#rr':'1','#rd':'2024-12-01'}))a.element(k).value=v;
  await a.run("saveFightResult('337','later')");
+ assert.equal(a.run("db.fighters[0].lastFight"),'2025-03-01');
+ for(const [k,v] of Object.entries({'#evNum':'UFC 337','#evName':'UFC 337','#evLoc':'','#evDate':'2024-12-01','#evStatus':'Completed','#evNotes':''}))a.element(k).value=v;
+ await a.run("saveEvent('337')");
  assert.equal(a.run("db.fighters[0].lastFight"),'2025-01-01');
  assert.equal(a.run("db.fighters[1].lastFight"),'2025-01-01');
  assert.equal(a.run('JSON.stringify(db.rankings)'),ranks);
@@ -219,10 +223,13 @@ test('a failed save restores the loaded snapshot',async()=>{
  assert.equal(s.values.get(storage.V2),before);
  assert.equal(a.run('db.fighters[2].active'),true);
 });
-test('correcting the latest result can move the date backward',async()=>{
+test('correcting the event date can move the latest fight date backward',async()=>{
  const s=shared({ufcUniverseV1:JSON.stringify(legacy())}),a=await app(s);
  for(const [k,v] of Object.entries({'#rw':'fighter:a','#rm':'Submission','#rr':'2','#rd':'2024-12-01'}))a.element(k).value=v;
  await a.run("saveFightResult('336','bout')");
+ assert.equal(a.run('db.fighters[0].lastFight'),'2025-01-01');
+ for(const [k,v] of Object.entries({'#evNum':'UFC 336','#evName':'UFC 336','#evLoc':'','#evDate':'2024-12-01','#evStatus':'Completed','#evNotes':''}))a.element(k).value=v;
+ await a.run("saveEvent('336')");
  assert.equal(a.run('db.fighters[0].lastFight'),'2024-12-01');
 });
 test('an existing untracked V2 requires review when V1 also exists',async()=>{
@@ -315,13 +322,15 @@ test('clicking Rankings opens every empty division without changing saved data',
  const before=s.values.get(storage.V2);
  a.element('#tabs').events.click({target:{closest:()=>({dataset:{page:'rankings'}})}});
  assert.equal(a.run('page'),'rankings');
+ assert.equal((a.element('#main').innerHTML.match(/class="ranking-card"/g)||[]).length,9);
  for(const division of data.divisions){
-  a.run('changeRankingDivision('+JSON.stringify(division)+')');
+  a.run('openRankingCard('+data.divisions.indexOf(division)+')');
   const html=a.element('#main').innerHTML;
-  assert.match(html,/Division rankings/);
-  assert.ok(html.includes('<option selected>'+division+'</option>'));
+  assert.ok(html.includes(division+' rankings'));
+  assert.match(html,/All rankings/);
   assert.match(html,/Vacant/);
   assert.equal((html.match(/class="ranking-row"/g)||[]).length,15);
+  a.run('rankingBack()');
  }
  assert.equal(s.values.get(storage.V2),before);
 });
@@ -339,7 +348,7 @@ test('page scripts and offline cache use the same release version',()=>{
 });
 test('ranking screen shows 15 slots and roster changes cannot silently invalidate rankings',async()=>{
  const a=await app(shared({ufcUniverseV1:JSON.stringify(legacy())}));
- a.run("rankingDivision='Lightweight'; nav('rankings')");
+ a.run("nav('rankings'); openRankingCard(3)");
  const html=a.element('#main').innerHTML;
  assert.match(html,/Champion/);assert.match(html,/#15/);
  assert.equal((html.match(/class="ranking-row"/g)||[]).length,15);
@@ -419,4 +428,48 @@ test('conflicting legacy title entries require review and retain title history',
  data.setRankingChampion(m,'Lightweight','a');
  assert.equal(m.champions.find(c=>c.id==='old').defenses,4);
  assert.equal(m.champions.find(c=>c.id==='c').defenses,2);
+});
+test('event and bout editing updates records without changing manual rankings',async()=>{
+ const s=shared({ufcUniverseV1:JSON.stringify(legacy())}),a=await app(s);
+ const ranks=a.run('JSON.stringify(db.rankings)'),titles=a.run('JSON.stringify(db.champions)');
+ assert.equal(a.run("db.fighters.find(f=>f.id==='a').record"),'1-0-0');
+ for(const [k,v] of Object.entries({'#evNum':'UFC 336','#evName':'UFC 336','#evLoc':'','#evDate':'2025-01-01','#evStatus':'Booked','#evNotes':''}))a.element(k).value=v;
+ await a.run("saveEvent('336')");
+ assert.equal(a.run("db.fighters.find(f=>f.id==='a').record"),'0-0-0');
+ a.element('#evStatus').value='Completed';await a.run("saveEvent('336')");
+ assert.equal(a.run("db.fighters.find(f=>f.id==='a').record"),'1-0-0');
+ for(const [k,v] of Object.entries({'#editA':'a','#editB':'u','#editDiv':'Lightweight','#editRounds':'5','#editTitle':'yes'}))a.element(k).value=v;
+ await a.run("saveEditedBout('336','bout')");
+ assert.equal(a.run("db.fighters.find(f=>f.id==='b').record"),'0-0-0');
+ assert.equal(a.run("db.events[0].fights[0].result"),'');
+ for(const [k,v] of Object.entries({'#rw':'Draw','#rm':'KO/TKO','#rr':'3','#rd':'2025-01-01'}))a.element(k).value=v;
+ await a.run("saveFightResult('336','bout')");
+ assert.equal(a.run("db.fighters.find(f=>f.id==='a').record"),'0-0-1');
+ assert.equal(a.run("db.fighters.find(f=>f.id==='u').record"),'0-0-1');
+ await a.run("clearFightResult('336','bout')");
+ assert.equal(a.run("db.fighters.find(f=>f.id==='u').record"),'0-0-0');
+ assert.equal(a.run('JSON.stringify(db.rankings)'),ranks);
+ assert.equal(a.run('JSON.stringify(db.champions)'),titles);
+});
+test('Pound-for-Pound UI persists, exports and imports independently and blocks deactivation',async()=>{
+ const s=shared({ufcUniverseV1:JSON.stringify(legacy())}),a=await app(s);
+ a.run("nav('rankings'); openRankingCard(8)");
+ a.element('#p4pFighter').value='u';await a.run('saveP4P()');
+ a.element('#p4pFighter').value='v';await a.run('saveP4P()');
+ await a.run('moveP4P(2,1)');
+ await a.run("toggleFighter('u')");
+ assert.match(a.alerts.at(-1),/Pound-for-Pound/);
+ const reloaded=await app(s);
+ assert.equal(reloaded.run("db.poundForPound.join(',')"),'v,u');
+ const exported=JSON.parse(reloaded.run('JSON.stringify(db)'));
+ const target=shared(),b=await app(target);
+ await importFile(b,exported);
+ assert.equal(b.run("db.poundForPound.join(',')"),'v,u');
+ assert.equal(b.run('JSON.stringify(db.rankings)'),JSON.stringify(exported.rankings));
+ await b.run("removeP4P('u')");
+ assert.equal(b.run("db.poundForPound.join(',')"),'v');
+ const before=target.values.get(storage.V2);
+ exported.poundForPound=['u','u'];await importFile(b,exported);
+ assert.equal(target.values.get(storage.V2),before);
+ assert.match(b.alerts.at(-1),/Backup rejected/);
 });
