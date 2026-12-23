@@ -28,8 +28,11 @@ function shared(initial={}) {
 async function app(sharedStore=shared(),locks=sharedStore.locks) {
  const elements=new Map(), alerts=[], listeners={};let reloaded=false;
  function element(s){
-  if(!elements.has(s))elements.set(s,{value:'',innerHTML:'',textContent:'',hidden:false,
-   classList:{add(){},remove(){},toggle(){}},addEventListener(){}});
+  if(!elements.has(s)){
+   const events={};
+   elements.set(s,{value:'',innerHTML:'',textContent:'',hidden:false,events,
+    classList:{add(){},remove(){},toggle(){}},addEventListener(name,fn){events[name]=fn}});
+  }
   return elements.get(s);
  }
  const context=vm.createContext({
@@ -180,9 +183,9 @@ test('legacy V2 notes remain reviewable and invalid nested fields are rejected',
 test('cached assets and content-derived cache version are current',()=>{
  const sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
  const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
- for(const file of ['universe-data.js','universe-storage.js','app.js']){
-  assert.ok(html.includes('src="./'+file+'"'));
+ for(const file of ['index.html','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png']){
   assert.ok(sw.includes("'./"+file+"'"));
+  assert.ok(fs.existsSync(path.join(root,file)));
  }
  const result=require('node:child_process').spawnSync(process.execPath,[path.join(root,'scripts/update-cache-version.cjs'),'--check'],{encoding:'utf8'});
  assert.equal(result.status,0,result.stderr);
@@ -304,6 +307,35 @@ test('rankings persist across reload and JSON import, and fight results never ch
  await fresh.run("saveFightResult('336','bout')");
  assert.equal(fresh.run('JSON.stringify(db.rankings)'),before);
  assert.equal(fresh.run('JSON.stringify(db.champions)'),champions);
+});
+test('clicking Rankings opens every empty division without changing saved data',async()=>{
+ const empty=data.migrate({fighters:[],events:[],champions:[]});
+ const raw=JSON.stringify(empty),s=shared({[storage.V2]:raw}),a=await app(s);
+ assert.equal(a.run('storageBlocked'),false);
+ const before=s.values.get(storage.V2);
+ a.element('#tabs').events.click({target:{closest:()=>({dataset:{page:'rankings'}})}});
+ assert.equal(a.run('page'),'rankings');
+ for(const division of data.divisions){
+  a.run('changeRankingDivision('+JSON.stringify(division)+')');
+  const html=a.element('#main').innerHTML;
+  assert.match(html,/Division rankings/);
+  assert.ok(html.includes('<option selected>'+division+'</option>'));
+  assert.match(html,/Vacant/);
+  assert.equal((html.match(/class="ranking-row"/g)||[]).length,15);
+ }
+ assert.equal(s.values.get(storage.V2),before);
+});
+test('page scripts and offline cache use the same release version',()=>{
+ const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+ const sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
+ const versions=[];
+ for(const file of ['universe-data.js','universe-storage.js','app.js']){
+  const tag=html.match(new RegExp('src="\\./'+file.replace(/\./g,'\\.')+'\\?v=([a-f0-9]+)"'));
+  assert.ok(tag,'Missing versioned script '+file);
+  assert.ok(sw.includes("'./"+file+'?v='+tag[1]+"'"),'Missing cached script '+file);
+  versions.push(tag[1]);
+ }
+ assert.equal(new Set(versions).size,1);
 });
 test('ranking screen shows 15 slots and roster changes cannot silently invalidate rankings',async()=>{
  const a=await app(shared({ufcUniverseV1:JSON.stringify(legacy())}));
