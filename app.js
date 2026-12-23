@@ -26,7 +26,8 @@ const seed={
 };
 const store=UniverseStorage.create(localStorage,navigator.locks);
 let db, storageBlocked=false, saving=false;
-let page='overview', rankingDivision='Flyweight', rankingView='cards';
+let page='overview', rankingDivision='Flyweight', rankingView='cards', selectedFighterId=null;
+let rosterQuery='',rosterDivision='';
 function busy(on){
  saving=on;$('#appRoot').inert=on;$('#modalBack').inert=on;
 }
@@ -77,7 +78,7 @@ async function save(){
 function allFights(){return db.events.flatMap(e=>e.fights.map(f=>({...f,event:e.name,eventDate:e.date,eventId:e.id})))}
 function fighterName(id,fallback=''){return db.fighters.find(f=>f.id===id)?.name||fallback}
 function boutName(b,side){return fighterName(b[side==='a'?'fighterAId':'fighterBId'],b[side])}
-function nav(p){if(p==='rankings')rankingView='cards';page=p;document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.page===p));render()}
+function nav(p){if(p==='rankings')rankingView='cards';page=p;document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.page===(p==='fighterProfile'?'fighters':p)));render()}
 $('#tabs').addEventListener('click',e=>{let b=e.target.closest('[data-page]');if(b)nav(b.dataset.page)});
 function stat(label,val,sub=''){return `<div class="stat"><span>${label}</span><strong>${val}</strong>${sub?`<em>${sub}</em>`:''}</div>`}
 function eventCard(e){return `<article class="event-card"><div class="eyebrow">${esc(e.number||'UFC EVENT')} · ${e.fights.length} BOUTS</div><h3>${esc(e.name)}</h3><div class="meta">${esc(e.location||'Location TBD')} · ${e.date?new Date(e.date+'T12:00:00').toLocaleDateString():'Date TBD'}</div><p><span class="pill ${e.status.toLowerCase()}">${esc(e.status)}</span></p><div class="toolbar"><button class="btn small" onclick="viewEvent('${e.id}')">Manage card</button><button class="btn small ghost" onclick="editEvent('${e.id}')">Edit event</button></div></article>`}
@@ -93,6 +94,8 @@ function render(){
   m.innerHTML=`<div class="section-head"><div><h2>Events</h2><p class="sub">Build cards, schedule dates and record results.</p></div><button class="btn primary" onclick="newEvent()">＋ New event</button></div><div class="cards">${db.events.map(eventCard).join('')||'<div class="empty">No events created yet.</div>'}</div>`;
  }else if(page==='fighters'){
   renderRoster();
+ }else if(page==='fighterProfile'){
+  renderFighterProfile();
  }else if(page==='schedule'){
   m.innerHTML=`<h2>Event schedule</h2><p class="sub">See booked appearances and event dates.</p><div class="section-head"><h3>Event calendar</h3><div class="toolbar"><button class="btn small" onclick="changeMonth(-1)">←</button><span id="monthLabel" class="pill"></span><button class="btn small" onclick="changeMonth(1)">→</button></div></div><div class="panel"><div class="calendar" id="calendar"></div></div><div class="section-head"><h3>Upcoming fighter bookings</h3></div>${bookingsTable()}`;
   drawCalendar();
@@ -144,11 +147,30 @@ if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigat
 // Inactive fighters remain addressable by every historical bout.
 var showInactive=false;
 function rosterTable(fighters){
- return '<div class="table-wrap"><table class="data-table"><thead><tr><th>Fighter</th><th>Division</th><th>Last fight</th><th>Status</th><th></th></tr></thead><tbody>'+
- fighters.map(f=>'<tr><td><b>'+esc(f.name)+'</b><div class="meta">'+esc(f.record||'Record not entered')+'</div>'+
+ return '<div class="table-wrap roster-wrap"><table class="data-table roster-table"><thead><tr><th>Fighter</th><th>Division</th><th>Last fight</th><th>Status</th><th></th></tr></thead><tbody>'+
+ fighters.map(f=>'<tr><td><button class="fighter-link" onclick="openFighterProfile(\''+esc(f.id)+'\')" aria-label="View '+esc(f.name)+' profile">'+esc(f.name)+'</button><div class="meta">'+esc(f.record||'Record not entered')+'</div>'+
  (f.legacyRecordText && (!UniverseData.parseRecord(f.legacyRecordText)||/\(/.test(f.legacyRecordText))?'<div class="meta">Original record: '+esc(f.legacyRecordText)+'</div>':'')+
- '</td><td>'+esc(f.division)+'</td><td>'+esc(f.lastFight||'—')+'</td><td>'+ (f.active===false?'Inactive':'Active')+'</td><td><button class="btn small" onclick="editFighter(\''+esc(f.id)+'\')">Edit</button></td></tr>').join('')+
+ '</td><td data-label="Division">'+esc(f.division)+'</td><td data-label="Last fight">'+esc(f.lastFight||'—')+'</td><td data-label="Status">'+ (f.active===false?'Inactive':'Active')+'</td><td><button class="btn small" onclick="editFighter(\''+esc(f.id)+'\')">Edit</button></td></tr>').join('')+
  '</tbody></table></div>';
+}
+function openFighterProfile(id){
+ if(!db.fighters.some(f=>f.id===id))return;
+ selectedFighterId=id;nav('fighterProfile');
+}
+function renderFighterProfile(){
+ const f=db.fighters.find(x=>x.id===selectedFighterId),m=$('#main');
+ if(!f){nav('fighters');return}
+ const fights=UniverseData.fighterProfileHistory(db,f.id);
+ m.innerHTML='<button class="btn ghost" onclick="nav(\'fighters\')">← Back to fighters</button>'+
+ '<section class="profile-summary"><div><div class="eyebrow">Fighter profile</div><h2>'+esc(f.name)+'</h2>'+
+ '<p class="meta">'+esc(f.division||'Unassigned')+' · '+(f.active===false?'Inactive':'Active')+'</p></div>'+
+ '<div class="profile-record"><span class="eyebrow">Overall record · W–L–D</span><strong>'+esc(f.record||'0-0-0')+'</strong></div>'+
+ '<button class="btn small" onclick="editFighter(\''+esc(f.id)+'\')">Edit fighter</button></section>'+
+ '<div class="section-head"><div><h3>Last three fights</h3><p class="meta">Eligible completed events since Update 3.</p></div></div>'+
+ (fights.length?'<div class="profile-fights">'+fights.map(b=>'<article class="profile-fight"><div><span class="eyebrow">'+esc(b.result)+'</span>'+
+ '<h3>vs '+esc(fighterName(b.opponentId,'Unknown fighter'))+'</h3><div class="meta">'+esc(b.method||'Method not recorded')+'</div></div>'+
+ '<div class="profile-event"><b>'+esc(b.eventName)+'</b><div class="meta">'+esc(b.date||'Date TBD')+'</div></div></article>').join('')+'</div>':
+ '<div class="empty">No eligible completed fights yet.</div>');
 }
 function renderRoster(){
  const m=$('#main');
@@ -157,10 +179,12 @@ function renderRoster(){
  [...new Set(db.fighters.map(f=>f.division))].sort().map(d=>'<option>'+esc(d)+'</option>').join('')+
  '</select><label><input type="checkbox" id="showInactive" '+(showInactive?'checked':'')+'> Include inactive</label></div><div id="rosterResults" style="margin-top:12px"></div>';
  $('#fighterSearch').oninput=filterFighters;$('#divisionFilter').onchange=filterFighters;
+ $('#fighterSearch').value=rosterQuery;$('#divisionFilter').value=rosterDivision;
  $('#showInactive').onchange=()=>{showInactive=$('#showInactive').checked;filterFighters()};filterFighters();
 }
 function filterFighters(){
  const q=UniverseData.key($('#fighterSearch').value),d=$('#divisionFilter').value;
+ rosterQuery=$('#fighterSearch').value;rosterDivision=d;
  $('#rosterResults').innerHTML=rosterTable(db.fighters.filter(f=>(showInactive||f.active!==false)&&UniverseData.key(f.name).includes(q)&&(!d||f.division===d)));
 }
 function fighterForm(f){

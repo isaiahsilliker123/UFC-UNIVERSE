@@ -473,3 +473,17 @@ test('Pound-for-Pound UI persists, exports and imports independently and blocks 
  assert.equal(target.values.get(storage.V2),before);
  assert.match(b.alerts.at(-1),/Backup rejected/);
 });
+test('fighter profile opens from the roster and returns to the filtered management view',async()=>{
+ const a=await app(shared({ufcUniverseV1:JSON.stringify(legacy())}));
+ a.run("nav('fighters')");
+ a.element('#fighterSearch').value='Alex';a.run('filterFighters()');
+ assert.match(a.element('#rosterResults').innerHTML,/openFighterProfile/);
+ assert.match(a.element('#rosterResults').innerHTML,/editFighter/);
+ a.run("openFighterProfile('a')");
+ assert.equal(a.run('page'),'fighterProfile');
+ assert.match(a.element('#main').innerHTML,/Alex One/);
+ assert.match(a.element('#main').innerHTML,/No eligible completed fights/);
+ a.run("nav('fighters')");
+ assert.equal(a.element('#fighterSearch').value,'Alex');
+ assert.match(a.element('#main').innerHTML,/Add fighter/);
+});

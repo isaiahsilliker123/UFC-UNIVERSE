@@ -35,6 +35,9 @@ const UniverseData = (() => {
     for (const e of data.events) {
       if (!e || typeof e.id !== 'string' || !e.id || eventIds.has(e.id) || typeof e.status !== 'string' || !Array.isArray(e.fights)) throw Error('Invalid event card.');
       fields(e, ['name','number','location','notes'], ['date'], 'Event');
+      if (e.profileHistory !== undefined && !['legacy','pending','eligible'].includes(e.profileHistory)) throw Error('Invalid profile history status.');
+      if (data.profileHistoryVersion===1 && e.profileHistory===undefined) throw Error('Missing profile history status.');
+      if (e.profileCompletedAt !== undefined && (typeof e.profileCompletedAt!=='string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(e.profileCompletedAt) || Number.isNaN(Date.parse(e.profileCompletedAt)))) throw Error('Invalid profile completion time.');
       eventIds.add(e.id);
       const boutIds = new Set();
       for (const b of e.fights) {
@@ -76,6 +79,7 @@ const UniverseData = (() => {
         return typeof id!=='string' || !f || f.active===false || f.mergedIntoId || f.legacyUnresolvedName;
       })) throw Error('Invalid Pound-for-Pound rankings.');
     }
+    if (data.profileHistoryVersion !== undefined && data.profileHistoryVersion!==1) throw Error('Unsupported profile history version.');
     if (data.legacyFingerprint !== undefined && typeof data.legacyFingerprint !== 'string') throw Error('Invalid upgrade information.');
     if (data.legacyReviewRequired !== undefined && typeof data.legacyReviewRequired !== 'boolean') throw Error('Invalid upgrade review status.');
     if (data.migrationNotes !== undefined) {
@@ -306,6 +310,11 @@ const UniverseData = (() => {
   }
   function upgradeV2(source) {
     const data=validate(copy(source)), stats=recordedStats(data);
+    if (data.profileHistoryVersion===undefined) {
+      // Existing completed events never enter profile history, even if reopened.
+      for (const e of data.events) e.profileHistory=key(e.status)==='completed'?'legacy':'pending';
+      data.profileHistoryVersion=1;
+    }
     if (data.poundForPound===undefined) data.poundForPound=[];
     for (const f of data.fighters) {
       const s=stats.get(f.id);
@@ -323,6 +332,45 @@ const UniverseData = (() => {
       }
     }
     return validate(recalculateRecords(data));
+  }
+  function updateProfileEligibility(data, previous, now=new Date().toISOString()) {
+    for (const e of data.events) {
+      const old=previous?.events.find(x=>x.id===e.id);
+      const state=old?.profileHistory || (old && key(old.status)==='completed'?'legacy':'pending');
+      e.profileHistory=state;
+      if (state==='pending' && key(e.status)==='completed') {
+        e.profileHistory='eligible';
+        e.profileCompletedAt=now;
+      } else if (old?.profileCompletedAt) e.profileCompletedAt=old.profileCompletedAt;
+    }
+    data.profileHistoryVersion=1;
+    return data;
+  }
+  function fighterProfileHistory(data, fighterId) {
+    const rows=[], seenBouts=new Set();
+    for (const e of data.events) {
+      if (e.profileHistory!=='eligible' || key(e.status)!=='completed') continue;
+      const seenPairs=new Set();
+      for (const b of e.fights) {
+        if (![b.fighterAId,b.fighterBId].includes(fighterId) || b.fighterAId===b.fighterBId) continue;
+        const result=outcome(data,b);
+        if (!result) continue;
+        const pair=JSON.stringify([b.fighterAId,b.fighterBId].sort());
+        if (seenPairs.has(pair)) continue;
+        seenPairs.add(pair);
+        const keys=[e.number&&'number:'+key(e.number),e.date&&'date:'+e.date]
+          .filter(Boolean).map(event=>JSON.stringify([event,pair]));
+        const duplicate=keys.some(k=>seenBouts.has(k));
+        keys.forEach(k=>seenBouts.add(k));
+        if (duplicate) continue;
+        rows.push({eventId:e.id,boutId:b.id,opponentId:b.fighterAId===fighterId?b.fighterBId:b.fighterAId,
+          result:result.kind==='win'?(result.winner===fighterId?'Win':'Loss'):result.kind==='draw'?'Draw':'No Contest',
+          method:b.result.method||'',eventName:e.name||e.number||'UFC event',date:e.date||'',
+          completedAt:e.profileCompletedAt||''});
+      }
+    }
+    return rows.sort((a,b)=>(b.date||b.completedAt.slice(0,10)).localeCompare(a.date||a.completedAt.slice(0,10))||
+      b.completedAt.localeCompare(a.completedAt)||a.eventId.localeCompare(b.eventId)||a.boutId.localeCompare(b.boutId)).slice(0,3);
   }
   function latestFightDate(data, fighterId) {
     const f=data.fighters.find(x=>x.id===fighterId), s=recordedStats(data).get(fighterId);
@@ -420,7 +468,7 @@ const UniverseData = (() => {
     return f;
   }
   return { divisions, key, id, validate, migrate, findByName, addFighter, validDate, reviewNotes, resolveIdentity, latestFightDate,
-    recalculateRecords, parseRecord, addP4P, removeP4P, moveP4P,
+    recalculateRecords, parseRecord, addP4P, removeP4P, moveP4P, updateProfileEligibility, fighterProfileHistory,
     addContender, removeContender, moveContender, setRankingChampion, currentChampionEntry, rankingReferences, canRank };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = UniverseData;
