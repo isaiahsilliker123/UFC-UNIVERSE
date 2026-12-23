@@ -1,6 +1,6 @@
 // Run: node scripts/update-cache-version.cjs
-const CACHE = 'ufc-universe-97918d1fb3ea7187';
-const ASSETS = ['./index.html', './app.js', './universe-data.js', './universe-storage.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE = 'ufc-universe-57566daa9bbdf266';
+const ASSETS = ['./index.html', './app.js?v=4a73b3049477035e', './universe-data.js?v=4a73b3049477035e', './universe-storage.js?v=4a73b3049477035e', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
