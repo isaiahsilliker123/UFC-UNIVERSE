@@ -27,7 +27,12 @@ h2{font-size:24px;margin:8px 0 4px;letter-spacing:-.03em}h3{font-size:16px;margi
 .ranking-row{display:grid;grid-template-columns:52px minmax(110px,1fr) auto;align-items:center;gap:10px;padding:11px 12px;border-bottom:1px solid var(--line)}
 .ranking-row:last-child{border-bottom:0}.rank-number{color:var(--gold);font-weight:800}.rank-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
 .rank-actions button:disabled{opacity:.4;cursor:default}.ranking-list{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
-.rank-select{background:#101821;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+.ranking-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.ranking-card{display:grid;gap:8px;text-align:left;padding:18px;color:var(--text);background:linear-gradient(145deg,#18222d,#121922);border:1px solid var(--line);border-radius:16px}
+.ranking-card:hover,.ranking-card:focus-visible{border-color:var(--gold)}.ranking-card strong{font-size:20px}
+.ranking-card .meta{color:var(--blue)}
+@media(max-width:700px){.ranking-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.ranking-card{padding:12px}.ranking-card strong{font-size:16px}}
+@media(max-width:360px){.ranking-cards{grid-template-columns:1fr}}
 @media(max-width:550px){.ranking-row{grid-template-columns:38px 1fr}.rank-actions{grid-column:2;justify-content:flex-start}}
 @media(max-width:700px){.grid{grid-template-columns:repeat(2,1fr)}.cards{grid-template-columns:1fr}.app{padding:12px 12px 85px}.brand h1{font-size:14px}.top-actions .btn{padding:8px}.fight-card{gap:5px}.form-grid{grid-template-columns:1fr}.field.full{grid-column:auto}.day{min-height:68px;padding:4px}.day .event-dot{font-size:8px}.stat strong{font-size:24px}}
 </style>
@@ -46,7 +51,7 @@ h2{font-size:24px;margin:8px 0 4px;letter-spacing:-.03em}h3{font-size:16px;margi
 <div class="bottom-note">YOUR UNIVERSE. YOUR MATCHMAKING. DATA SAVED ON THIS DEVICE.</div>
 </div>
 <div class="modal-back" id="modalBack"><div class="modal"><div class="modal-head"><h3 id="modalTitle">Add</h3><button class="btn small ghost" id="closeModal">✕</button></div><div id="modalBody"></div></div></div>
-<script src="./universe-data.js?v=4a73b3049477035e"></script>
-<script src="./universe-storage.js?v=4a73b3049477035e"></script>
-<script src="./app.js?v=4a73b3049477035e"></script>
+<script src="./universe-data.js?v=38b8935a57f0d840"></script>
+<script src="./universe-storage.js?v=38b8935a57f0d840"></script>
+<script src="./app.js?v=38b8935a57f0d840"></script>
 </body></html>

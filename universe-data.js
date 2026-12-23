@@ -25,6 +25,9 @@ const UniverseData = (() => {
       if (typeof f.name !== 'string' || (f.active !== undefined && typeof f.active !== 'boolean')) throw Error('Invalid fighter fields.');
       if (f.mergedIntoId != null && (typeof f.mergedIntoId !== 'string' || f.mergedIntoId===f.id || f.active!==false)) throw Error('Invalid merged fighter.');
       fields(f, ['division','record','rank','notes','legacyUnresolvedName'], ['lastFight'], 'Fighter');
+      if (f.recordBaseline !== undefined && (!f.recordBaseline || ['wins','losses','draws'].some(k=>!Number.isSafeInteger(f.recordBaseline[k]) || f.recordBaseline[k]<0))) throw Error('Invalid legacy fighter record.');
+      if (f.lastFightBaseline !== undefined && !validDate(f.lastFightBaseline)) throw Error('Invalid legacy fight date.');
+      if (f.legacyRecordText !== undefined && typeof f.legacyRecordText !== 'string') throw Error('Invalid legacy record text.');
       ids.add(f.id);
     }
     for (const f of data.fighters) if (f.mergedIntoId && !ids.has(f.mergedIntoId)) throw Error('Missing merged fighter target.');
@@ -66,6 +69,13 @@ const UniverseData = (() => {
           throw Error('Rankings for ' + d + ' must contain active fighters from that division.');
       }
     }
+    if (data.poundForPound !== undefined) {
+      const p=data.poundForPound;
+      if (!Array.isArray(p) || new Set(p).size!==p.length || p.some(id=>{
+        const f=data.fighters.find(x=>x.id===id);
+        return typeof id!=='string' || !f || f.active===false || f.mergedIntoId || f.legacyUnresolvedName;
+      })) throw Error('Invalid Pound-for-Pound rankings.');
+    }
     if (data.legacyFingerprint !== undefined && typeof data.legacyFingerprint !== 'string') throw Error('Invalid upgrade information.');
     if (data.legacyReviewRequired !== undefined && typeof data.legacyReviewRequired !== 'boolean') throw Error('Invalid upgrade review status.');
     if (data.migrationNotes !== undefined) {
@@ -82,7 +92,7 @@ const UniverseData = (() => {
     return data;
   }
   function migrate(source) {
-    if (source?.schemaVersion === 2) return validate(copy(source));
+    if (source?.schemaVersion === 2) return upgradeV2(source);
     if (source?.schemaVersion != null && source.schemaVersion !== 1) throw Error('Unsupported database version.');
     if (!source || !Array.isArray(source.fighters) || !Array.isArray(source.events)) throw Error('Invalid version 1 database.');
     const data = copy(source);
@@ -173,7 +183,7 @@ const UniverseData = (() => {
       r.contenders = Array.from(r.contenders, x => x || null);
       // Empty positions retain their rank number.
     }
-    return validate(data);
+    return upgradeV2(data);
   }
   function findByName(data, name) { return data.fighters.filter(f => !f.mergedIntoId && key(f.name) === key(name)); }
   function reviewNotes(data) {
@@ -229,10 +239,94 @@ const UniverseData = (() => {
     placeholder.mergedIntoId=targetId;
     delete placeholder.legacyUnresolvedName;
   }
+  function parseRecord(value) {
+    const match=/^\s*(\d+)\s*[-–]\s*(\d+)(?:\s*[-–]\s*(\d+))?(?:\s*\([^)]*\))?\s*$/.exec(value||'');
+    if (!match) return null;
+    const numbers=[+match[1],+match[2],+(match[3]||0)];
+    return numbers.every(Number.isSafeInteger)?{wins:numbers[0],losses:numbers[1],draws:numbers[2]}:null;
+  }
+  function outcome(data,bout) {
+    const r=bout.result;
+    if (!r || typeof r!=='object') return null;
+    const normalize=value=>key(value).replace(/[_-]/g,' ');
+    const label=normalize(r.winner), method=normalize(r.method);
+    if (['no contest','nc'].includes(label) || ['no contest','nc'].includes(method)) return {kind:'nc'};
+    if (['draw','majority draw','split draw','technical draw'].includes(label) ||
+        ['draw','majority draw','split draw','technical draw'].includes(method)) return {kind:'draw'};
+    let winner=r.winnerId;
+    if (!winner && label) {
+      const a=data.fighters.find(f=>f.id===bout.fighterAId), b=data.fighters.find(f=>f.id===bout.fighterBId);
+      if (label===normalize(a?.name) || label===normalize(bout.a)) winner=bout.fighterAId;
+      else if (label===normalize(b?.name) || label===normalize(bout.b)) winner=bout.fighterBId;
+    }
+    if (![bout.fighterAId,bout.fighterBId].includes(winner) || bout.fighterAId===bout.fighterBId) return null;
+    return {kind:'win',winner};
+  }
+  function recordedStats(data) {
+    const stats=new Map(data.fighters.map(f=>[f.id,{wins:0,losses:0,draws:0,dates:[]}]));
+    const seenBouts=new Set();
+    for (const e of data.events) {
+      if (key(e.status)!=='completed') continue;
+      const seen=new Set();
+      for (const b of e.fights) {
+        const a=stats.get(b.fighterAId), c=stats.get(b.fighterBId);
+        if (!a || !c || a===c) continue;
+        const pair=JSON.stringify([b.fighterAId,b.fighterBId].sort());
+        const result=outcome(data,b);
+        if (!result || seen.has(pair)) continue;
+        seen.add(pair);
+        // A copied card can retain the bout ID. Match the event number or date
+        // as well, since older cards may reuse bout IDs across different events.
+        const boutKeys=[e.number&&'number:'+key(e.number),e.date&&'date:'+e.date]
+          .filter(Boolean).map(event=>JSON.stringify([event,b.id,pair]));
+        if (boutKeys.some(k=>seenBouts.has(k))) {
+          boutKeys.forEach(k=>seenBouts.add(k));
+          continue;
+        }
+        boutKeys.forEach(k=>seenBouts.add(k));
+        if (e.date && validDate(e.date)) { a.dates.push(e.date); c.dates.push(e.date); }
+        if (result.kind==='draw') { a.draws++; c.draws++; }
+        if (result.kind==='win') {
+          const winner=result.winner===b.fighterAId?a:c, loser=winner===a?c:a;
+          winner.wins++; loser.losses++;
+        }
+      }
+    }
+    return stats;
+  }
+  function recalculateRecords(data) {
+    const stats=recordedStats(data);
+    for (const f of data.fighters) {
+      if (!f.recordBaseline) continue;
+      const s=stats.get(f.id), base=f.recordBaseline;
+      f.record=[base.wins+s.wins,base.losses+s.losses,base.draws+s.draws].join('-');
+      f.lastFight=[f.lastFightBaseline||'',...s.dates].sort().at(-1)||'';
+    }
+    return data;
+  }
+  function upgradeV2(source) {
+    const data=validate(copy(source)), stats=recordedStats(data);
+    if (data.poundForPound===undefined) data.poundForPound=[];
+    for (const f of data.fighters) {
+      const s=stats.get(f.id);
+      if (f.recordBaseline===undefined) {
+        const parsed=parseRecord(f.record), original=f.record||'';
+        if (original) f.legacyRecordText=original;
+        f.recordBaseline=Object.fromEntries(['wins','losses','draws'].map(k=>[k,Math.max(0,(parsed?.[k]||0)-s[k])]));
+      }
+      if (f.lastFightBaseline===undefined) {
+        // Earlier versions updated this field on result entry, even before completion.
+        const fromBout=data.events.some(e=>e.fights.some(b=>
+          [b.fighterAId,b.fighterBId].includes(f.id) && outcome(data,b) &&
+          [e.date,b.result?.date].includes(f.lastFight)));
+        f.lastFightBaseline=fromBout?'':(f.lastFight||'');
+      }
+    }
+    return validate(recalculateRecords(data));
+  }
   function latestFightDate(data, fighterId) {
-    return data.events.flatMap(e=>e.fights.filter(b=>
-      (b.fighterAId===fighterId || b.fighterBId===fighterId) && b.result && typeof b.result==='object'
-    ).map(b=>b.result.date || e.date || '')).filter(d=>d && validDate(d)).sort().at(-1) || '';
+    const f=data.fighters.find(x=>x.id===fighterId), s=recordedStats(data).get(fighterId);
+    return [f?.lastFightBaseline||'',...(s?.dates||[])].sort().at(-1)||'';
   }
   function rankingFor(data, division) {
     if (!divisions.includes(division)) throw Error('Choose a valid division.');
@@ -301,14 +395,32 @@ const UniverseData = (() => {
   function rankingReferences(data, fighterId) {
     return divisions.filter(d=>data.rankings[d].championId===fighterId || data.rankings[d].contenders.includes(fighterId));
   }
+  function addP4P(data,fighterId) {
+    const f=data.fighters.find(x=>x.id===fighterId);
+    if (!f || f.active===false || f.mergedIntoId || f.legacyUnresolvedName) throw Error('Choose an active roster fighter.');
+    if (data.poundForPound.includes(fighterId)) throw Error('This fighter is already in Pound-for-Pound.');
+    data.poundForPound.push(fighterId);
+  }
+  function removeP4P(data,fighterId) {
+    const i=data.poundForPound.indexOf(fighterId);
+    if (i<0) throw Error('This fighter is not ranked.');
+    data.poundForPound.splice(i,1);
+  }
+  function moveP4P(data,from,to) {
+    const p=data.poundForPound;
+    if (![from,to].every(n=>Number.isInteger(n)&&n>=1&&n<=p.length)) throw Error('Choose an existing position.');
+    const [fighter]=p.splice(from-1,1);p.splice(to-1,0,fighter);
+  }
   function addFighter(data, name, division) {
     if (!key(name)) throw Error('Enter a fighter name.');
     if (findByName(data, name).length) throw Error('A fighter with this name already exists. Select the existing fighter.');
-    const f = { id: id(), name: name.trim(), division: division || 'Unassigned', active: true, record: '', lastFight: '', notes: '' };
+    const f = { id: id(), name: name.trim(), division: division || 'Unassigned', active: true, record: '', lastFight: '', notes: '',
+      recordBaseline:{wins:0,losses:0,draws:0},lastFightBaseline:'' };
     data.fighters.push(f);
     return f;
   }
   return { divisions, key, id, validate, migrate, findByName, addFighter, validDate, reviewNotes, resolveIdentity, latestFightDate,
+    recalculateRecords, parseRecord, addP4P, removeP4P, moveP4P,
     addContender, removeContender, moveContender, setRankingChampion, currentChampionEntry, rankingReferences, canRank };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = UniverseData;

@@ -1,7 +1,7 @@
 /* Coordinated localStorage writes for the personal app. */
 const UniverseStorage = (() => {
   const Data = typeof module !== 'undefined' && module.exports ? require('./universe-data.js') : UniverseData;
-  const V1='ufcUniverseV1', V2='ufcUniverseV2', BACKUP='ufcUniverseV2BeforeImport';
+  const V1='ufcUniverseV1', V2='ufcUniverseV2', BACKUP='ufcUniverseV2BeforeImport', UPDATE_BACKUP='ufcUniverseV2BeforeUpdate2';
   function fingerprint(raw) {
     if (raw === null) return 'absent';
     let a=2166136261, b=5381;
@@ -27,16 +27,17 @@ const UniverseStorage = (() => {
     async function open(seed) {
       return locked(()=>{
         const raw=storage.getItem(V2), legacy=storage.getItem(V1);
-        const data=raw!==null?Data.validate(JSON.parse(raw)):Data.migrate(legacy!==null?JSON.parse(legacy):seed);
+        const original=raw!==null?JSON.parse(raw):null;
+        const data=Data.migrate(raw!==null?original:(legacy!==null?JSON.parse(legacy):seed));
         // Establish a baseline for older V2 installations as well.
         if (data.legacyFingerprint===undefined && coordinated) {
           data.legacyFingerprint=fingerprint(legacy);
           // A pre-existing V2 may already have diverged from V1.
           if (raw!==null && legacy!==null) data.legacyReviewRequired=true;
-          storage.setItem(V2,JSON.stringify(data));
-          loadedRaw=storage.getItem(V2);
-        } else if (raw===null && coordinated) {
-          storage.setItem(V2,JSON.stringify(data)); loadedRaw=storage.getItem(V2);
+        }
+        if (coordinated && (raw===null || JSON.stringify(original)!==JSON.stringify(data))) {
+          if (raw!==null && storage.getItem(UPDATE_BACKUP)===null) storage.setItem(UPDATE_BACKUP,raw);
+          storage.setItem(V2,JSON.stringify(data));loadedRaw=storage.getItem(V2);
         } else loadedRaw=raw;
         initialSnapshot=JSON.stringify(data);
         return data;
@@ -45,6 +46,7 @@ const UniverseStorage = (() => {
     async function commit(data, options={}) {
       if (!coordinated) throw Error('This browser cannot coordinate writes. Open the app on localhost or HTTPS in a browser with Web Locks support.');
       const next=JSON.parse(JSON.stringify(data));
+      Data.recalculateRecords(next);
       return locked(()=>{
         const legacy=storage.getItem(V1), state=status(legacy);
         if (state.stale) throw Error('Another tab changed the V2 database. Export your unsaved work if needed, then reload.');
@@ -62,6 +64,6 @@ const UniverseStorage = (() => {
     function snapshot() { const raw=loadedRaw??initialSnapshot;return raw===null?null:JSON.parse(raw); }
     return {open,commit,status,snapshot,legacyText:()=>storage.getItem(V1)};
   }
-  return {create,fingerprint,V1,V2,BACKUP};
+  return {create,fingerprint,V1,V2,BACKUP,UPDATE_BACKUP};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=UniverseStorage;
